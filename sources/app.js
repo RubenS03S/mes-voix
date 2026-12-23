@@ -1107,7 +1107,7 @@ async function essayerMicro() {
   }, 80);
 }
 $('[data-pas=appli] button').onclick = $('#r-installer').onclick = installer;
-$('[data-pas=dossier] button').onclick = choisirDossier;
+$('[data-pas=dossier] button').onclick = async () => { if (await choisirDossier() && !R.microOk) essayerMicro(); };   // un seul clic : le micro suit le dossier
 $('[data-pas=micro] button').onclick = essayerMicro;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installation = e; if (enAppli.matches) return; if (R.installee) { R.installee = false; noter(); } $('#l-installer').hidden = false; majPas(); });
 addEventListener('appinstalled', () => { installation = null; R.installee = true; noter(); $('#l-installer').hidden = true; navigator.storage?.persist?.().catch?.(() => { }); majPas(); });
