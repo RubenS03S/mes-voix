@@ -1109,9 +1109,9 @@ async function essayerMicro() {
 $('[data-pas=appli] button').onclick = $('#r-installer').onclick = installer;
 $('[data-pas=dossier] button').onclick = choisirDossier;
 $('[data-pas=micro] button').onclick = essayerMicro;
-addEventListener('beforeinstallprompt', e => { e.preventDefault(); installation = e; if (R.installee) { R.installee = false; noter(); } $('#l-installer').hidden = false; majPas(); });
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installation = e; if (enAppli.matches) return; if (R.installee) { R.installee = false; noter(); } $('#l-installer').hidden = false; majPas(); });
 addEventListener('appinstalled', () => { installation = null; R.installee = true; noter(); $('#l-installer').hidden = true; navigator.storage?.persist?.().catch?.(() => { }); majPas(); });
-enAppli.addEventListener?.('change', majPas);
+enAppli.addEventListener?.('change', () => { if (enAppli.matches) $('#l-installer').hidden = true; majPas(); });
 $$('dialog').forEach(d => d.addEventListener('close', () => document.activeElement?.blur?.()));
 $$('dialog').forEach(d => d.addEventListener('click', e => { if (e.target !== d) return; const r = d.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); }));
 
@@ -1261,9 +1261,10 @@ function recevoirLien(h) {
   if (lien) try {
     const [titre, ...lignes] = decodeURIComponent(lien[1]).split('\n'), corps = lignes.join('\n').trim();
     history.replaceState(null, '', location.pathname);
-    const deja = E.textes.find(t => t.titre === titre && t.corps === corps);
-    if (deja) ouvrirTexte(deja.id);
-    else if (corps) { const t = nouveauTexte(corps); t.titre = titre; t.auto = false; t.base = propre(titre); $('#titre').value = titre; sauverTexte(); }
+    const deja = E.textes.find(t => t.titre === titre && t.corps === corps), vus = R.liens || [];
+    if (deja) { if (!vus.includes(lien[1])) ouvrirTexte(deja.id); }
+    else if (corps && !(enAppli.matches && vus.includes(lien[1]))) { const t = nouveauTexte(corps); t.titre = titre; t.auto = false; t.base = propre(titre); $('#titre').value = titre; sauverTexte(); }
+    if (!vus.includes(lien[1])) { R.liens = [...vus, lien[1]].slice(-20); noter(); }
   } catch (e) { console.warn(e); }
 }
 
