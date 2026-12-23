@@ -6,7 +6,7 @@ lire=lambda f:open(S+f,encoding='utf-8').read()
 b64=lambda f:base64.b64encode(open(S+f,'rb').read()).decode()
 h=lire('gabarit.html')
 atelier="const LAME='"+b64('lame.wasm')+"';\n"+lire('lame.js')+'\n'+lire('atelier.js')
-for cle,v in (('/*STYLE*/',lire('style.css').replace('/*POLICE*/',b64('dmsans.woff2'))),('/*CAPTEUR*/',lire('capteur.js')),('/*ATELIER*/',atelier),('/*APPLI*/',lire('app.js').replace("\\'",'’'))):
+for cle,v in (('/*STYLE*/',lire('style.css').replace('/*POLICE*/',b64('dmsans.woff2'))),('/*CAPTEUR*/',lire('capteur.js')),('/*ATELIER*/',atelier),('/*APPLI*/',lire('app.js').replace("\\'",'’').replace('« ','«\u00a0').replace(' »','\u00a0»'))):
     assert h.count(cle)==1 and '</script' not in v.lower(),cle; h=h.replace(cle,v)
 open(D+'index.html','w',encoding='utf-8').write(h)
 json.dump({"name":"Mes voix","short_name":"Mes voix","description":"Enregistreur de voix avec texte qui défile","lang":"fr","id":"./","start_url":"./","scope":"./","display":"standalone","launch_handler":{"client_mode":["focus-existing","auto"]},"background_color":"#ffffff","theme_color":"#ffffff",
@@ -19,6 +19,6 @@ const V='mes-voix-%s',F=['./','index.html','manifest.webmanifest','icones/icone-
 self.addEventListener('install',e=>e.waitUntil(caches.open(V).then(c=>c.addAll(F.map(u=>new Request(u,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(n=>n.startsWith('mes-voix-')&&n!==V).map(n=>caches.delete(n)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET'||new URL(r.url).origin!==location.origin||!r.url.startsWith(self.registration.scope))return;
- e.respondWith(r.mode==='navigate'?Promise.race([fetch(r).then(x=>{if(x.ok){const k=x.clone();caches.open(V).then(c=>c.put('./',k))}return x}),new Promise((_,n)=>setTimeout(n,3000))]).catch(()=>caches.match('./',{cacheName:V}).then(x=>x||fetch(r))):caches.match(r,{ignoreSearch:true}).then(x=>x||fetch(r)))});
+ e.respondWith(r.mode==='navigate'?Promise.race([fetch(r.url,{cache:'no-cache'}).then(x=>{if(x.ok){const k=x.clone();caches.open(V).then(c=>c.put('./',k))}return x}),new Promise((_,n)=>setTimeout(n,3000))]).catch(()=>caches.match('./',{cacheName:V}).then(x=>x||fetch(r))):caches.match(r,{ignoreSearch:true}).then(x=>x||fetch(r)))});
 """%v)
 print('index.html',round(len(h.encode())/1024),'Ko')

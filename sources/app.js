@@ -402,7 +402,7 @@ function vitesse(v, dx = 0) {
 /* Chrome sait lire le micro directement à la source, sans passer par la sortie son : aucune micro-coupure possible.
    Les autres (iPhone) passent par le capteur. */
 const DIRECT = 'MediaStreamTrackProcessor' in window;
-const son = { ctx: null, pret: null, fs: 48000, direct: false, flux: null, piste: null, noeud: null, entree: null, source: null, tampon: [], premier: null, horloge: 0, derniereVoix: -9, fond: -55, niveau: 0, fort: 0, histo: new Float32Array(256), hn: 0, actifs: 0, repos: 0, essai: 0 };
+const son = { ctx: null, pret: null, fs: 48000, direct: false, flux: null, piste: null, noeud: null, entree: null, source: null, tampon: [], premier: null, horloge: 0, derniereVoix: -9, fond: -55, max: -120, niveau: 0, fort: 0, histo: new Float32Array(256), hn: 0, actifs: 0, repos: 0, essai: 0 };
 
 function contexte() {
   if (!son.pret) {
@@ -454,7 +454,7 @@ async function brancher(source) {
   const direct = DIRECT && !(piste.getSettings?.().sampleRate > 48000), moderne = direct || await (module || contexte());
   if (essai !== son.essai) { flux.getTracks().forEach(t => t.stop()); return false; }
   flux.getVideoTracks().forEach(t => { t.enabled = false; });
-  Object.assign(son, { flux, piste, source, direct, tampon: [], fond: -55, horloge: 0, derniereVoix: -9, actifs: 0 });
+  Object.assign(son, { flux, piste, source, direct, tampon: [], fond: -55, max: -120, horloge: 0, derniereVoix: -9, actifs: 0 });
   const premier = new Promise(r => { son.premier = () => r(true); });
   if (direct) { son.fs = piste.getSettings?.().sampleRate || 48000; capterDirect(piste, source, essai); }
   else {
@@ -538,6 +538,7 @@ function recevoir(b) {
   for (let i = 0; i < b.length; i++) { const v = b[i]; s += v * v; if (v > c) c = v; else if (-v > c) c = -v; }
   const db = 10 * Math.log10(s / b.length + 1e-12), dt = b.length / son.fs;
   son.horloge += dt;
+  if (db > son.max) son.max = db;
   son.fond = Math.max(-80, son.fond + (db - son.fond) * (db < son.fond ? 0.25 : 0.0009));
   const parle = db > Math.max(son.fond + 9, -63);
   son.actifs = parle ? Math.min(8, son.actifs + 1) : Math.max(0, son.actifs - 1);
@@ -668,9 +669,9 @@ async function arreter(seul) {
   mode('repos'); revenir();
   if (r.erreur) { annoncer('Le MP3 n\'a pas pu être fait. Ta voix est gardée : ferme et rouvre l\'appli pour la récupérer.', { duree: 9000 }); return; }
   oublierSecours(p.id);
-  if (r.vide) { annoncer(p.source === 'pc' ? 'Je n\'ai rien entendu. Lance la voix sur ton PC pendant l\'enregistrement.' : 'Je ne t\'ai pas entendu. Vérifie ton micro dans les réglages.', { duree: 7000 }); return; }
+  if (r.vide) { annoncer(p.source === 'pc' ? 'Je n\'ai rien entendu. Lance la voix sur ton PC pendant l\'enregistrement.' : 'Je ne t\'ai pas entendu.', { duree: 9000, ...(p.source === 'micro' ? { action: 'Trouver mon micro', faire: essayerMicro } : {}) }); return; }
   navigator.storage?.persist?.().catch?.(() => { });
-  if (p.source === 'micro' && !R.microOk) { R.microOk = true; noter(); }
+  if (p.source === 'micro' && !R.microOk) { R.microOk = true; R.nomMicro = nomMicro(); noter(); }
   const neuf = { mp3: r.mp3, duree: r.duree, ondes: r.ondes, cree: Date.now(), source: p.source, bloc: p.bloc, gardee: false };
   if (refaite) {
     const avant = { ...refaite };
@@ -870,10 +871,12 @@ const fichierDe = p => new File([p.mp3], p.nom + '.mp3', { type: 'audio/mpeg' })
 const partageable = () => { try { return MOBILE && !!navigator.canShare?.({ files: [new File([new Uint8Array(4)], 'a.mp3', { type: 'audio/mpeg' })] }); } catch { return false; } };
 const auDossier = () => DOSSIER && !MOBILE;
 
+const cache = d => d.name.startsWith('.');         // un dossier caché : il n'y retrouverait pas ses MP3
 async function choisirDossier() {
   try {
-    const d = await showDirectoryPicker({ id: 'mes-voix', mode: 'readwrite', startIn: 'music' });
-    E.dossier = d;
+    const pris = await showDirectoryPicker({ id: 'mes-mp3', mode: 'readwrite', startIn: 'music' });
+    if (cache(pris)) { annoncer(`« ${pris.name} » n’est pas fait pour tes MP3. Choisis « Mes voix », sans entrer dedans.`, { duree: 9000 }); return null; }
+    const d = E.dossier = await pris.getDirectoryHandle('Mes voix', { create: /^musi(c|que)$/i.test(pris.name) }).catch(() => pris);      // il a pris Musique : ça va dans Musique, Mes voix
     base.mettre('reglages', d, 'dossier').catch(() => { });
     montrerDossier();
     return d;
@@ -1059,9 +1062,14 @@ const installee = () => enAppli.matches || navigator.standalone === true || !!R.
 const MOTS_PAS = {
   appli: () => IOS ? ['Mets-la sur ton écran d\'accueil', 'Dans Safari : Partager, puis « Sur l\'écran d\'accueil ».'] : ['Installe l\'appli', MOBILE ? 'Une icône sur ton téléphone.' : 'Une icône sur ton PC.'],
   dossier: () => ['Dossier de tes MP3', 'Puis clique sur Autoriser.'],
-  micro: () => essai === 'ecoute' ? ['Parle', 'Les points en bas bougent avec ta voix.'] : essai === 'rien' ? ['Je n\'entends rien', 'Vérifie ton micro.'] : ['Essaie ton micro', 'Dis quelque chose.']
+  micro: () => ({
+    ecoute: ['Parle', !son.piste ? 'Si Chrome demande, clique sur « Autoriser ».' : nomMicro() ? 'J\'écoute ' + nomMicro() + '.' : 'Les points en bas bougent avec ta voix.'],
+    cherche: ['Continue de parler', 'Je cherche le bon micro.'],
+    rien: ['Je n\'entends rien', 'Parle plus fort, puis réessaie.'],
+    coupe: ['Je n\'entends rien', 'Ton micro a l\'air coupé. Rallume-le et réessaie.']
+  })[essai] || ['Essaie ton micro', 'Dis quelque chose.']
 };
-const FAITS_PAS = { appli: () => ['Appli installée', ''], dossier: () => ['Dossier choisi', E.dossier?.name || ''], micro: () => ['Micro prêt', 'Je t\'entends bien.'] };
+const FAITS_PAS = { appli: () => ['Appli installée', ''], dossier: () => ['Dossier choisi', E.dossier?.name || ''], micro: () => ['Micro prêt', R.nomMicro || 'Je t\'entends bien.'] };
 function majPas() {
   const fait = { appli: installee(), dossier: !!E.dossier, micro: !!R.microOk }, tous = $$('#pas li').filter(l => !l.hidden);
   const reste = tous.filter(l => !fait[l.dataset.pas]), vide = !prisesDuTexte().length;
@@ -1076,8 +1084,8 @@ function majPas() {
     l.querySelector('b').textContent = gros; l.querySelector('small').textContent = petit;
     l.querySelector('use').setAttribute('href', fait[p] ? '#i-ok' : { appli: MOBILE ? '#i-tel' : '#i-installer', dossier: '#i-dossier', micro: '#i-micro' }[p]);
     b.className = l === reste[0] ? 'relief' : 'outil';
-    b.hidden = fait[p] || (p === 'appli' && IOS) || (p === 'micro' && essai === 'ecoute');
-    if (p === 'micro') b.textContent = essai === 'rien' ? 'Réglages' : 'Essayer';
+    b.hidden = fait[p] || (p === 'appli' && IOS) || (p === 'micro' && (essai === 'ecoute' || essai === 'cherche'));
+    if (p === 'micro') b.textContent = essai ? 'Réessayer' : 'Essayer';
   }
   $('#mot-rien').innerHTML = !montre ? 'Tes prises arrivent ici.<br>Écoute, refais, garde.' : reste.length ? 'Ensuite, tes prises arrivent ici.' : (MOBILE ? 'Appuie sur le gros bouton et lis.' : 'Appuie sur Espace et lis.') + '<br>Ta prise arrive ici.';
 }
@@ -1087,24 +1095,65 @@ async function installer() {
   installation = null;
   try { await demande.prompt(); } catch (e) { console.warn(e); }
 }
+/* Le micro : celui de l'appareil d'abord. S'il n'entend rien, tous les autres sont écoutés en même temps
+   et celui qui entend la voix prend la place. */
+const nomMicro = () => {
+  const l = (son.piste?.label || '').replace(/^(par défaut|default|communications)(\s*-\s*|$)/i, '').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, '');
+  return l.match(/^micro(?:phone)? \((?:\d+- ?)?(.+)\)$/i)?.[1] || l;
+};
+const COPIE_DU_PC = /mixage|stereo mix|\bcable\b|vb-audio|voicemeeter|loopback|steam streaming|what u hear|wave out/i;      // ces entrées-là entendent la musique du PC, pas la voix
+async function autresMicros() {
+  const ctx = new AudioContext(), t = new Float32Array(2048), actuel = son.piste?.label || '', ouverts = [];
+  let fini = false;
+  const liste = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter(d => d.kind === 'audioinput' && d.deviceId && !['default', 'communications'].includes(d.deviceId) && !COPIE_DU_PC.test(d.label) && !(d.label && actuel.endsWith(d.label)));
+  for (const d of liste) navigator.mediaDevices.getUserMedia(reglagesMicro(d.deviceId)).then(flux => {
+    if (fini) return flux.getTracks().forEach(p => p.stop());
+    const oreille = new AnalyserNode(ctx, { fftSize: t.length });
+    ctx.createMediaStreamSource(flux).connect(oreille);
+    ouverts.push({ id: d.deviceId, flux, oreille, fond: -55, fort: -120, voix: 0 });
+  }, () => { });
+  return {
+    trouver() {
+      for (const m of ouverts) {
+        m.oreille.getFloatTimeDomainData(t);
+        const db = 10 * Math.log10(t.reduce((a, v) => a + v * v, 0) / t.length + 1e-12);
+        m.fond = Math.max(-80, m.fond + (db - m.fond) * (db < m.fond ? 0.6 : 0.004));
+        if (db > Math.max(m.fond + 9, -63)) { m.voix++; m.fort = Math.max(m.fort, db); }
+      }
+      return ouverts.some(m => m.voix >= 10) ? ouverts.filter(m => m.voix >= 5).sort((a, b) => (b.fort - b.fond) - (a.fort - a.fond))[0].id : null;
+    },
+    fermer() { fini = true; ouverts.forEach(m => m.flux.getTracks().forEach(p => p.stop())); ctx.close(); }
+  };
+}
 async function essayerMicro() {
-  if (E.mode !== 'repos' || essai === 'ecoute') return;
-  if (essai === 'rien') { essai = null; majPas(); $('#b-reglages').click(); return; }
+  if (E.mode !== 'repos' || essai === 'ecoute' || essai === 'cherche') return;
+  const dire = e => {
+    essai = e; majPas();
+    if (!e || !$('#debut').hidden) return;                                   // le panneau du premier jour le dit déjà
+    const rate = e === 'rien' || e === 'coupe', [gros, petit] = MOTS_PAS.micro();
+    annoncer(`${gros}. ${petit}`, { duree: 16000, ...(rate ? { action: 'Réessayer', faire: essayerMicro } : {}) });
+  };
+  const libre = () => E.mode === 'repos' && son.source === 'micro';
   source('micro');
-  essai = 'ecoute'; majPas();
-  if (!await brancher('micro')) { essai = null; majPas(); return; }
-  const de = performance.now();
-  let voix = 0;
-  const veille = setInterval(() => {
-    if (E.mode === 'repos' && son.source === 'micro') {
-      if (son.horloge - son.derniereVoix < 0.15) voix++;
-      if (voix < 9 && performance.now() - de < 9000) return;
-      if (voix >= 9) { R.microOk = true; noter(); setTimeout(() => { if (E.mode === 'repos' && !$('dialog[open]')) debrancher(); }, 1600); }
-      else debrancher();
-      essai = voix >= 9 ? null : 'rien';
-    } else essai = null;
-    clearInterval(veille); majPas();
-  }, 80);
+  dire('ecoute');
+  if (!await brancher('micro')) return dire(null);
+  dire('ecoute');                                                            // le nom du micro est connu
+  const debut = performance.now(), passe = () => performance.now() - debut;
+  let voix = 0, autres = null, mieux = null;
+  while (libre() && voix < 9 && !mieux && passe() < (MOBILE ? 10000 : 16000)) {
+    await new Promise(r => setTimeout(r, 80));
+    if (son.horloge - son.derniereVoix < 0.15) voix++;
+    if (!autres && !MOBILE && voix < 4 && passe() > 3000) { autres = await autresMicros(); if (libre()) dire('cherche'); }
+    if (voix < 4) mieux = autres?.trouver();                                 // le sien entend quelque chose : on lui laisse sa chance
+  }
+  autres?.fermer();
+  if (!libre()) return dire(null);                                           // il a lancé une prise ou changé de source
+  if (mieux) { R.micro = mieux; debrancher(); if (!await brancher('micro')) return dire(null); }
+  if (voix < 9 && !mieux) { const zero = son.max < -90; if (!$('dialog[open]')) debrancher(); return dire(zero ? 'coupe' : 'rien'); }
+  R.microOk = true; R.nomMicro = nomMicro(); noter();
+  dire(null);
+  if ($('#debut').hidden) annoncer(`Je t’entends bien${R.nomMicro ? ' avec ' + R.nomMicro : ''}. Recommence ta prise.`, { duree: 7000 });
+  setTimeout(() => { if (E.mode === 'repos' && !$('dialog[open]')) debrancher(); }, 1600);
 }
 $('[data-pas=appli] button').onclick = $('#r-installer').onclick = installer;
 $('[data-pas=dossier] button').onclick = async () => { if (await choisirDossier() && !R.microOk) essayerMicro(); };   // un seul clic : le micro suit le dossier
@@ -1295,7 +1344,7 @@ if (fil) fil.onmessage = async ({ data: d }) => {
   try {
     [E.textes, E.prises, secours] = await Promise.all([base.tout('textes'), base.tout('prises'), base.tout('secours')]);
     const [logo, dossier] = await Promise.all([base.lire('reglages', 'logo'), base.lire('reglages', 'dossier')]);
-    montrerLogo(logo || null); E.dossier = dossier || null;
+    montrerLogo(logo || null); E.dossier = dossier && !cache(dossier) ? dossier : null;
   } catch (e) { console.error(e); montrerLogo(null); annoncer('Ton navigateur empêche la sauvegarde. Tes prises seront perdues à la fermeture.', { duree: 9000 }); }
   for (const t of E.textes) if (t.corps.startsWith('Appuie sur le bouton rouge et lis')) { t.corps = EXEMPLE; garderEnMemoire('textes', t); }   // l'exemple d'avant le changement de couleurs
   if (!E.textes.length) { const t = { id: uid(), titre: 'essai', base: 'essai', auto: false, corps: EXEMPLE, cree: Date.now(), maj: Date.now() }; E.textes.push(t); garderEnMemoire('textes', t); }
