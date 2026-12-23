@@ -72,7 +72,7 @@ const texte = () => E.textes.find(t => t.id === R.texte);
 const laPrise = id => E.prises.find(p => p.id === id);
 const prisesDuTexte = () => E.prises.filter(p => p.texte === R.texte).sort((a, b) => b.cree - a.cree);
 
-const EXEMPLE = 'Appuie sur le gros bouton bleu et lis ce texte à voix haute.\n\nJe défile quand tu parles, je t\'attends quand tu t\'arrêtes.\n\nTouche une ligne pour n\'enregistrer qu\'elle.\n\nAppuie encore quand tu as fini. Ta prise arrive dans la liste, sans les blancs et au bon volume.';
+const EXEMPLE = 'Appuie sur le gros bouton bleu et lis ce texte à voix haute.\n\nJe défile quand tu parles, je t\'attends quand tu t\'arrêtes.\n\nTouche une ligne pour n\'enregistrer qu\'elle.\n\nAppuie encore pour faire une pause, reculer ou couper. Quand tu as fini, appuie sur Terminer.';
 
 /* ============ Noms ============ */
 const propre = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/œ/gi, 'oe').replace(/æ/gi, 'ae').replace(/['’]/g, '-').replace(/[^\w\s.-]/g, '').trim().replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 70).replace(/^(con|prn|aux|nul|com\d|lpt\d)$/i, '$1-voix');
@@ -1818,7 +1818,7 @@ if (fil) fil.onmessage = async ({ data: d }) => {
     const [logo, dossier] = await Promise.all([base.lire('reglages', 'logo'), base.lire('reglages', 'dossier')]);
     montrerLogo(logo || null); E.dossier = dossier && !cache(dossier) ? dossier : null;
   } catch (e) { console.error(e); montrerLogo(null); annoncer('Ton navigateur empêche la sauvegarde. Tes prises seront perdues à la fermeture.', { duree: 9000 }); }
-  for (const t of E.textes) if (t.corps.startsWith('Appuie sur le bouton rouge et lis')) { t.corps = EXEMPLE; garderEnMemoire('textes', t); }   // l'exemple d'avant le changement de couleurs
+  for (const t of E.textes) if (/^Appuie sur le (bouton rouge|gros bouton bleu) et lis[^]*Appuie encore quand tu as fini\. Ta prise arrive/.test(t.corps)) { t.corps = EXEMPLE; garderEnMemoire('textes', t); }   // l'exemple d'avant la pause
   if (!E.textes.length) { const t = { id: uid(), titre: 'essai', base: 'essai', auto: false, corps: EXEMPLE, cree: Date.now(), maj: Date.now() }; E.textes.push(t); garderEnMemoire('textes', t); }
   if (!texte()) R.texte = [...E.textes].sort((a, b) => b.maj - a.maj)[0].id;
   montrerDossier();
