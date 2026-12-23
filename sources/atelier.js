@@ -1,5 +1,5 @@
 /* Atelier (tourne à part, sans bloquer l'écran) :
-   coupe les blancs, règle le volume, fabrique le MP3 */
+   enlève l'écho de la pièce et le bruit, coupe les blancs, règle le volume, fabrique le MP3. Tout est à 48 kHz. */
 'use strict';
 const CIBLE = -16;                       // volume visé, en LUFS (norme BS.1770)
 const PLAFOND = Math.pow(10, -1.5 / 20); // crête maximale : -1,5 dB
@@ -157,9 +157,65 @@ function regler(x, fs) {
   pousser(x, fs, g, true);
 }
 
+/* ---- L'écho de la pièce et le bruit de fond : echo.c, compilé pour le navigateur ---- */
+const octets = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+const demi = h => { const s = h & 0x8000 ? -1 : 1, e = h >> 10 & 31, m = h & 1023; return e ? s * 2 ** (e - 15) * (1 + m / 1024) : s * 2 ** -14 * m / 1024; };   // nombre sur 16 bits
+let echo;
+async function ouvrirEcho() {
+  if (echo === undefined) try {
+    const e = (await WebAssembly.instantiate(octets(ECHO), { env: { cosinus: Math.cos, sinus: Math.sin } })).instance.exports;
+    const h = new Uint16Array(octets(POIDS).buffer), p = e.reserver(h.length * 4);
+    new Float32Array(e.memory.buffer, p, h.length).set(Float32Array.from(h, demi));
+    e.poids(p);
+    echo = { e, base: e.marque() };
+  } catch (x) { console.warn(x); echo = null; }          // vieux navigateur : la prise se fait quand même, sans ce nettoyage
+  return echo;
+}
+/* Rend x[de…] sans la pièce ni le bruit, à la même longueur. Ce qui est avant « de » sert d'appui.
+   Par tranches de 20 s : la voix bouge un peu devant le micro, et la mémoire reste petite. */
+async function nettoyer(x, de = 0) {
+  const o = await ouvrirEcho(), n = x.length, y = x.slice(de);
+  if (!o || n < 4800) return y;
+  const { e, base } = o, PAS = 960000, AVANT = 480000, APRES = 24000, FONDU = 2400;
+  for (let a = de; a < n; a += PAS) {
+    const d = Math.max(0, a - AVANT), f = Math.min(n, a + PAS + APRES), l = f - d;
+    e.rendre(base);
+    const p = e.reserver(l * 4 + 16);
+    new Float32Array(e.memory.buffer, p, l).set(x.subarray(d, f));
+    e.piece(p, l, borne(Math.round(l / 5120), 6, 20), 2, 3);
+    e.voix(p, l, 0.12);
+    const z = new Float32Array(e.memory.buffer, p, l), fin = Math.min(n, a + PAS + FONDU);
+    for (let i = a; i < fin; i++) {                        // les tranches se fondent l'une dans l'autre
+      const q = a > de && i - a < FONDU ? (i - a) / FONDU : 1;
+      y[i - de] = q < 1 ? y[i - de] * (1 - q) + z[i - d] * q : z[i - d];
+    }
+  }
+  e.rendre(base);
+  return y;
+}
+/* Le timbre : on rapproche doucement la voix de celle d'un micro tenu près de la bouche (4 dB au plus) */
+const TIERS = [100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000];
+const DE_PRES = [54.4, 57.7, 56.8, 60.2, 60.3, 59, 62.1, 62.1, 60.5, 56.8, 53.7, 53, 52, 50.2, 50.6, 50.5, 50.2, 49.6, 49.5, 48.7];   // Byrne 1994, un peu plus clair
+function timbrer(x) {
+  if (!echo || x.length < 24000) return;
+  const { e, base } = echo, B = 1025, pas = 48000 / 2048;
+  e.rendre(base);
+  const p = e.reserver(x.length * 4), q = e.reserver(B * 4);
+  new Float32Array(e.memory.buffer, p, x.length).set(x);
+  e.spectre(p, x.length, q);
+  const s = new Float32Array(e.memory.buffer, q, B).slice(), milieu = t => t.slice(5, 16).reduce((a, v) => a + v, 0) / 11;
+  const L = TIERS.map(f => { let a = 0; for (let k = Math.round(f / 1.1225 / pas); k <= Math.round(f * 1.1225 / pas); k++) a += s[k]; return dB(a); });
+  const ecart = L.map((v, i) => DE_PRES[i] - milieu(DE_PRES) - v + milieu(L)), m = ecart.length - 1;
+  const g = ecart.map((v, i) => borne((ecart[Math.max(0, i - 1)] + 2 * v + ecart[Math.min(m, i + 1)]) / 4 * 0.45, -4, 3.5));
+  new Float32Array(e.memory.buffer, q, B).set(Float32Array.from({ length: B }, (_, k) => { const t = borne(Math.log2(Math.max(1, k * pas) / 100) * 3, 0, m - 1e-3), i = Math.floor(t); return 10 ** ((g[i] + (g[i + 1] - g[i]) * (t - i)) / 20); }));
+  e.teinte(p, x.length, q);
+  x.set(new Float32Array(e.memory.buffer, p, x.length));
+  e.rendre(base);
+}
+
 let lame;
 async function mp3(x, fs) {
-  lame ??= await WasmMediaEncoder.createEncoder('audio/mpeg', Uint8Array.from(atob(LAME), c => c.charCodeAt(0)));
+  lame ??= await WasmMediaEncoder.createEncoder('audio/mpeg', octets(LAME));
   lame.configure({ sampleRate: fs, channels: 1, bitrate: 192, outputSampleRate: fs === 44100 ? 44100 : 48000 });
   const parts = [];
   for (let i = 0; i < x.length; i += 46080) parts.push(lame.encode([x.subarray(i, i + 46080)]).slice());
@@ -170,17 +226,21 @@ async function mp3(x, fs) {
   return r.buffer;
 }
 
-async function travailler({ blocs, fs, source, clic }) {
-  let brut = new Float32Array(blocs.reduce((a, b) => a + b.length, 0)), o = 0, s = 0;
-  while (blocs.length) { const b = blocs.shift(); brut.set(b, o); o += b.length; }
-  if (clic) brut = brut.subarray(0, Math.max(0, brut.length - Math.round(fs * 0.05)));   // le clic qui arrête
-  for (const v of brut) s += v;
-  s /= brut.length || 1;
-  for (let i = 0; i < brut.length; i++) brut[i] -= s;
-  const r = reperer(brut, fs);
+/* La prise finie. son : le son du micro tel quel (il dit où commence et où finit la voix) ; clair : le même, nettoyé */
+async function finir({ son, clair, source }) {
+  const fs = 48000;
+  let s = 0;
+  for (const v of son) s += v;
+  s /= son.length || 1;
+  for (let i = 0; i < son.length; i++) son[i] -= s;
+  const r = reperer(son, fs);
   if (!r) return { vide: true };
-  if (source === 'micro') { const f = enchainer([passe(fs, 70, true)]); for (let i = 0; i < r[1]; i++) brut[i] = f(brut[i]); }   // grondements
-  const x = brut.subarray(r[0], r[1]);
+  const x = (clair || son).slice(r[0], r[1]);
+  if (source === 'micro') {
+    const f = enchainer([passe(fs, 70, true)]);          // grondements
+    for (let i = 0; i < x.length; i++) x[i] = f(x[i]);
+    if (clair) timbrer(x);
+  }
   const entree = Math.min(x.length, Math.round(fs * 0.012)), sortie = Math.min(x.length, Math.round(fs * 0.09));
   for (let i = 0; i < entree; i++) x[i] *= i / entree;
   for (let i = 0; i < sortie; i++) x[x.length - 1 - i] *= i / sortie;
@@ -195,12 +255,14 @@ async function travailler({ blocs, fs, source, clic }) {
   }
   return {
     mp3: await mp3(x, fs), duree: x.length / fs, ondes: ondes.map(v => Math.round(v / (crete || 1) * 100)),
-    coupe: [r[0] / fs, (brut.length - r[1]) / fs], lufs: volume(x, fs), crete: 20 * Math.log10(crete || 1e-9)
+    coupe: [r[0] / fs, (son.length - r[1]) / fs], lufs: volume(x, fs), crete: 20 * Math.log10(crete || 1e-9)
   };
 }
 
 if (typeof self !== 'undefined' && typeof postMessage === 'function') onmessage = async e => {
-  const { id, ...d } = e.data;
-  try { const r = await travailler(d); postMessage({ id, ...r }, r.mp3 ? [r.mp3] : []); }
-  catch (err) { postMessage({ id, erreur: String(err && err.message || err) }); }
+  const { id, quoi, ...d } = e.data;
+  try {
+    const r = quoi === 'clair' ? { clair: await nettoyer(d.son, d.de) } : await finir(d);
+    postMessage({ id, ...r }, r.mp3 ? [r.mp3] : r.clair ? [r.clair.buffer] : []);
+  } catch (err) { postMessage({ id, erreur: String(err && err.message || err) }); }
 };

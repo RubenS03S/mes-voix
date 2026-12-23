@@ -50,7 +50,8 @@ const base = (() => {
     tout: m => op(m, 'readonly', s => s.getAll()),
     lire: (m, k) => op(m, 'readonly', s => s.get(k)),
     mettre: (m, v, k) => op(m, 'readwrite', s => k === undefined ? s.put(v) : s.put(v, k)),
-    oter: (m, k) => op(m, 'readwrite', s => s.delete(k))
+    oter: (m, k) => op(m, 'readwrite', s => s.delete(k)),
+    remplacer: (m, k, v) => op(m, 'readwrite', s => { s.delete(k); return s.put(v); })
   };
 })();
 let previenu = false;
@@ -60,7 +61,7 @@ const garderEnMemoire = (...a) => base.mettre(...a).catch(e => {
 });
 
 /* Petits réglages */
-const R = { vitesse: 150, taille: 0, attend: true, bruit: false, micro: '', source: 'micro', texte: '' };
+const R = { vitesse: 150, taille: 0, attend: true, net: true, micro: '', source: 'micro', texte: '' };
 try { Object.assign(R, JSON.parse(localStorage.getItem('mes-voix') || '{}')); } catch { }
 if (!SON_PC) R.source = 'micro';
 const noter = () => { try { localStorage.setItem('mes-voix', JSON.stringify(R)); } catch { } };
@@ -133,7 +134,11 @@ function composer() {
       P.mots.push({ s, p: poids(m) + (i === mots.length - 1 ? 0.6 : 0) });
     });
     P.blocs.push({ p, texte: l.trim(), de, a: P.mots.length });
-    p.onclick = () => { if (E.mode === 'repos') choisirBloc(P.blocs.findIndex(b => b.p === p)); };
+    p.onclick = () => {
+      const i = P.blocs.findIndex(b => b.p === p);
+      if (E.mode === 'repos') choisirBloc(i);
+      else if (E.mode === 'pause' && !P.blocs[i].p.querySelector('.hors')) { P.u = P.cumul[P.blocs[i].de]; marquer(); P.y = rideau.scrollTop; P.vers = hauteur(P.u); reveiller(); }      // il reprend la lecture à cette ligne
+    };
     feuille.append(p);
   }
   const moyen = P.mots.reduce((a, m) => a + m.p, 0) / (P.mots.length || 1);
@@ -206,7 +211,7 @@ function defiler(dt) {                 // renvoie vrai tant que ça bouge
   if (P.main) {
     if (!P.doigt && performance.now() > P.finMain) P.main = false;
     P.y = rideau.scrollTop;
-    if (E.mode === 'enregistre' && P.lignes.length) { P.u = borne(avancement(P.y), P.debut, P.fin); marquer(); }
+    if ((E.mode === 'enregistre' || E.mode === 'pause') && P.lignes.length) { P.u = borne(avancement(P.y), P.debut, P.fin); marquer(); }
     return true;
   }
   if (E.mode === 'enregistre') {
@@ -342,7 +347,7 @@ function supprimerTexte(t) {
   const siennes = E.prises.filter(p => p.texte === t.id);
   E.textes = E.textes.filter(x => x !== t);
   E.prises = E.prises.filter(p => p.texte !== t.id);
-  for (const [m, id] of [['textes', t.id], ...siennes.map(p => ['prises', p.id])]) base.oter(m, id).catch(() => { });
+  for (const [m, id] of [['textes', t.id], ...siennes.map(p => ['prises', p.id]), ...siennes.map(p => ['reglages', 'brut:' + p.id])]) base.oter(m, id).catch(() => { });
   if (R.texte === t.id) { if (E.textes.length) ouvrirTexte([...E.textes].sort((a, b) => b.maj - a.maj)[0].id); else nouveauTexte(); }
   listerTextes();
   $('#d-textes').close();
@@ -419,7 +424,7 @@ function contexte() {
   if (son.ctx.state !== 'running') son.ctx.resume();
   return son.pret;
 }
-const reglagesMicro = id => ({ audio: { channelCount: { ideal: 1 }, echoCancellation: false, noiseSuppression: R.bruit, autoGainControl: false, ...(id ? { deviceId: { exact: id } } : {}) } });
+const reglagesMicro = id => ({ audio: { channelCount: { ideal: 2 }, echoCancellation: false, noiseSuppression: false, autoGainControl: false, ...(id ? { deviceId: { exact: id } } : {}) } });
 async function ouvrirMicro() {
   if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('micro absent'), { name: 'Absent' });
   try { return await navigator.mediaDevices.getUserMedia(reglagesMicro(R.micro)); }
@@ -484,7 +489,7 @@ async function brancher(source) {
 }
 function capterDirect(piste, source, essai) {
   const r = new MediaStreamTrackProcessor({ track: piste, maxBufferSize: 500 }).readable.getReader();
-  let bloc = new Float32Array(1024), n = 0, g = new Float32Array(480), d = g, fin = null, comble = 0, vu = performance.now();
+  let bloc = new Float32Array(1024), n = 0, g = new Float32Array(480), d = g, fin = null, comble = 0, vu = performance.now(), eg = 0, ed = 0, juge = 0, droite = false;
   const verser = (v, k) => { for (let i = 0; i < k; i++) { bloc[n++] = v ? v[i] : 0; if (n === 1024) { const b = bloc; bloc = new Float32Array(1024); n = 0; recevoir(b); } } };
   const silence = s => verser(null, Math.round(Math.min(s, 60) * son.fs));
   /* Windows n'envoie rien tant que le PC est muet : on compte alors le silence nous-mêmes */
@@ -508,10 +513,15 @@ function capterDirect(piste, source, essai) {
       if (v.numberOfChannels > 1) {
         if (d.length < k || d === g) d = new Float32Array(k);
         v.copyTo(d, { planeIndex: 1, format: 'f32-planar' });
-        for (let i = 0; i < k; i++) g[i] = (g[i] + d[i]) * 0.5;
+        if (source === 'pc') for (let i = 0; i < k; i++) g[i] = (g[i] + d[i]) * 0.5;
+        else if (juge < v.sampleRate / 4) {                // un micro à deux capsules : on garde la plus forte. Les mélanger creuse la voix, comme dans un bocal
+          for (let i = 0; i < k; i++) { eg += g[i] * g[i]; ed += d[i] * d[i]; }
+          juge += k; droite = ed > eg * 4;
+        }
       }
+      const voie = droite && v.numberOfChannels > 1 ? d : g;
       v.close();
-      verser(g, k);
+      verser(voie, k);
     }
     clearInterval(garde);
   })().catch(e => { console.warn(e); clearInterval(garde); });
@@ -526,11 +536,11 @@ function debrancher() {
   if (MOBILE) son.ctx?.suspend?.().catch?.(() => { });   // le téléphone rejoue alors dans son vrai haut-parleur
 }
 /* Le micro reste prêt une minute entre deux prises, puis se ferme */
-function veiller() {
+function veiller(pause) {
   clearTimeout(son.repos);
   if (!son.source) return;
-  if (MOBILE) debrancher();
-  else son.repos = setTimeout(() => { if (E.mode === 'repos') debrancher(); }, son.source === 'pc' ? 9e5 : 6e4);
+  if (MOBILE && !pause) debrancher();
+  else son.repos = setTimeout(() => { if (E.mode === 'repos' || E.mode === 'pause') debrancher(); }, son.source === 'pc' ? 9e5 : 6e4);
 }
 
 function recevoir(b) {
@@ -547,15 +557,16 @@ function recevoir(b) {
   son.niveau = borne((db + 56) / 46, 0, 1);
   son.histo[son.hn++ & 255] = son.niveau;
   if (son.premier) { son.premier(); son.premier = null; }
-  const p = E.enCours;
-  if (!p) { son.tampon.push(b); if (son.tampon.length > 16) son.tampon.shift(); reveiller(); return; }
+  const p = E.mode === 'enregistre' ? E.enCours : null;
+  if (!p) { son.tampon.push(b); if (son.tampon.length > 16) son.tampon.shift(); if (E.mode !== 'pause') reveiller(); return; }
   p.blocs.push(b); p.lot.push(b);
   p.fs = son.fs;                       // la vraie cadence n'est connue qu'au premier son reçu
-  p.temps += dt;
+  p.temps += dt; p.recu += b.length;
+  p.trace.push([p.recu / son.fs, P.u]);
   if (!p.entendu && son.horloge - son.derniereVoix < 0.1) { p.entendu = true; p.voix = p.temps; }
   if (p.lot.length >= 48) secourir(p);
   if (p.entendu && p.source === 'pc' && son.horloge - son.derniereVoix > 3) arreter(true);
-  else if (p.temps > (p.entendu ? 1200 : p.source === 'pc' ? 180 : 60)) arreter(true);
+  else if (p.temps > (p.entendu ? 1200 : p.source === 'pc' ? 180 : 60)) { if (p.son.length) pauser(); else arreter(true); }
   if (document.hidden) afficherTemps(); else reveiller();
 }
 
@@ -564,17 +575,19 @@ const bouton = $('#bouton');
 function mode(m) {
   E.mode = m;
   racine.dataset.mode = m;
-  const e = $('#etat'), mots = { repos: 'Enregistrer', ouvre: R.source === 'pc' ? 'Choisis ton écran' : 'J\'ouvre le micro', enregistre: 'Arrêter', traite: 'Je prépare le MP3' };
+  const e = $('#etat'), mots = { repos: 'Enregistrer', ouvre: R.source === 'pc' ? 'Choisis ton écran' : 'J\'ouvre le micro', enregistre: 'Pause', pause: 'Continuer', traite: 'Je prépare le MP3' };
   e.classList.remove('alerte');
   $('#etat-texte').textContent = mots[m];
-  bouton.setAttribute('aria-label', m === 'enregistre' || m === 'ouvre' ? 'Arrêter' : 'Enregistrer');
-  document.title = { repos: 'Mes voix', ouvre: 'Mes voix', enregistre: '● J\'enregistre', traite: 'Je prépare le MP3' }[m];
-  for (const z of ['#haut', '#prises']) $(z).inert = m === 'enregistre' || m === 'ouvre';
+  bouton.setAttribute('aria-label', m === 'enregistre' ? 'Mettre en pause' : m === 'ouvre' ? 'Annuler' : m === 'pause' ? 'Continuer d\'enregistrer' : 'Enregistrer');
+  document.title = { repos: 'Mes voix', ouvre: 'Mes voix', enregistre: '● J\'enregistre', pause: 'En pause', traite: 'Je prépare le MP3' }[m];
+  for (const z of ['#haut', '#prises']) $(z).inert = m === 'enregistre' || m === 'ouvre' || m === 'pause';
+  $('#montage').hidden = m !== 'pause';
   requestAnimationFrame(() => { grille.mesurer(); reveiller(); });
 }
 /* La lumière baisse depuis le bouton quand on enregistre, et revient quand on arrête */
 let fondu = null, rattrape = false;
 function lumiere(nuit) {
+  if (racine.classList.contains('nuit') === nuit) return;
   const poser = () => {
     racine.classList.toggle('nuit', nuit);
     $('meta[name=theme-color]').content = nuit ? '#0f1d3a' : '#ffffff';
@@ -594,6 +607,11 @@ function lumiere(nuit) {
 /* Un clic pendant le fondu n'est jamais perdu */
 document.addEventListener('pointerdown', e => { rattrape = false; if (fondu && e.target === racine) { fondu.skipTransition(); fondu = null; rattrape = true; } }, true);
 document.addEventListener('click', e => { if (rattrape && e.target === racine) { rattrape = false; document.elementFromPoint(e.clientX, e.clientY)?.closest('button')?.click(); } }, true);
+
+/* Une prise en cours. son : tout ce qui est déjà dit, à 48 kHz ; clair : le même, sans l'écho de la pièce ;
+   fil : où en était la lecture du texte à chaque instant ; reprise : l'endroit où l'on continue. */
+const HZ = 48000, RIEN = new Float32Array(0);
+const nouvelle = o => ({ id: uid(), texte: R.texte, source: R.source, fs: son.fs, son: RIEN, clair: RIEN, version: 0, reprise: 0, fil: [], suite: null, pile: [], blocs: [], lot: [], trace: [], recu: 0, n: 0, temps: 0, voix: 0, entendu: false, bloc: E.bloc >= 0 ? P.blocs[E.bloc].texte : null, ...o });
 let veille;
 async function demarrer(refaire = null) {
   if (E.mode !== 'repos') return;
@@ -612,26 +630,109 @@ async function demarrer(refaire = null) {
   if (!ok) { E.refaire = null; mode('repos'); if (!texte().corps.trim()) editer(); return; }
   const cible = refaire && laPrise(refaire);
   if (cible) { const i = P.blocs.findIndex(b => b.texte === cible.bloc); if (i !== E.bloc) { E.bloc = -1; if (i >= 0) choisirBloc(i); else plage(); } }
-  clearTimeout(son.repos);
-  P.u = P.debut; P.porte = 0; P.vers = null; P.y = rideau.scrollTop;
-  son.derniereVoix = -9; son.actifs = 0; son.fort = 0;
-  E.enCours = { id: uid(), texte: R.texte, source: R.source, fs: son.fs, blocs: son.tampon.splice(0), lot: [], n: 0, temps: 0, voix: 0, entendu: false, bloc: E.bloc >= 0 ? P.blocs[E.bloc].texte : null };
+  P.u = P.debut;
+  E.enCours = nouvelle({ blocs: son.tampon.splice(0) });
   E.enCours.lot = [...E.enCours.blocs];
+  E.enCours.recu = E.enCours.blocs.reduce((a, b) => a + b.length, 0);
+  lancer();
+  comparerMicros();
+}
+/* Le micro est prêt, la prise existe : on capte */
+async function lancer() {
+  clearTimeout(son.repos);
+  P.porte = 0; P.vers = null; P.y = rideau.scrollTop;
+  son.derniereVoix = -9; son.actifs = 0; son.fort = 0;
   mode('enregistre'); lumiere(true); afficherTemps();
-  try { veille = await navigator.wakeLock?.request('screen'); if (E.mode !== 'enregistre') veille?.release(); } catch { }
+  try { veille = await navigator.wakeLock?.request('screen'); if (E.mode !== 'enregistre') { veille?.release(); veille = null; } } catch { }
 }
 /* Copie de secours chaque seconde : si Chrome se ferme, la prise n'est pas perdue */
+const depot = p => ({ prise: p.id, n: p.n++, source: p.source, texte: p.texte, bloc: p.bloc });
 function secourir(p) {
-  const total = p.lot.reduce((a, b) => a + b.length, 0);
-  if (!total) return;
-  const m = new Float32Array(total);
-  let o = 0;
-  for (const b of p.lot) { m.set(b, o); o += b.length; }
+  const m = unir(p.lot);
+  if (!m.length) return;
   p.lot = [];
-  base.mettre('secours', { prise: p.id, n: p.n++, fs: p.fs, source: p.source, texte: p.texte, bloc: p.bloc, son: m.buffer }).catch(() => { });
+  base.mettre('secours', { ...depot(p), fs: p.fs, son: m.buffer }).catch(() => { });
+}
+/* Après une pause ou une coupe, la copie repart de ce qui est gardé */
+function resauver(p) {
+  p.n = 0; p.lot = [];
+  base.remplacer('secours', IDBKeyRange.bound([p.id, 0], [p.id, 1e9]), { ...depot(p), fs: HZ, son: p.son.slice(0, p.reprise).buffer }).catch(() => { });
 }
 const oublierSecours = id => base.oter('secours', IDBKeyRange.bound([id, 0], [id, 1e9])).catch(() => { });
-
+function unir(l) {
+  if (l.length === 1) return l[0];
+  const x = new Float32Array(l.reduce((a, b) => a + b.length, 0));
+  let o = 0;
+  for (const b of l) { x.set(b, o); o += b.length; }
+  return x;
+}
+/* Tout est monté à 48 kHz, quel que soit le micro */
+async function a48(x, fs) {
+  if (fs === HZ || !x.length) return x;
+  const c = new OfflineAudioContext(1, Math.max(1, Math.round(x.length * HZ / fs)), HZ), b = c.createBuffer(1, x.length, fs), s = c.createBufferSource();
+  b.copyToChannel(x, 0); s.buffer = b; s.connect(c.destination); s.start();
+  return (await c.startRendering()).getChannelData(0);
+}
+/* Deux morceaux bout à bout, fondus sur 8 ms : on n'entend pas la coupe */
+const FONDU = 384;
+function souder(a, b) {
+  const f = Math.min(FONDU, a.length, b.length), x = new Float32Array(a.length + b.length - f);
+  x.set(a); x.set(b.subarray(f), a.length);
+  for (let i = 0; i < f; i++) { const k = (i + 1) / (f + 1); x[a.length - f + i] = a[a.length - f + i] * Math.cos(k * Math.PI / 2) + b[i] * Math.sin(k * Math.PI / 2); }
+  return x;
+}
+/* Le niveau tous les 10 ms, et où ça parle */
+function relief(x) {
+  const h = 480, n = Math.floor(x.length / h), db = new Float32Array(n), voix = new Uint8Array(n);
+  for (let j = 0, i = 0, y = 0, a = 0; j < n; j++) {
+    let s = 0;
+    for (const f = i + h; i < f; i++) { const v = x[i]; y = 0.987 * (y + v - a); a = v; s += y * y; }
+    db[j] = 10 * Math.log10(s / h + 1e-12);
+  }
+  const t = Float32Array.from(db).sort(), haut = t[Math.floor(n * 0.96)] ?? -120, k = t.findIndex(v => v > -100), fond = Math.min(t[Math.max(0, k) + Math.floor((n - Math.max(0, k)) * 0.08)] ?? -120, haut);
+  const seuil = Math.min(Math.max(fond + 8, haut - 36), haut - 11);
+  if (haut > -72) for (let j = 0; j < n; j++) voix[j] = db[j] > seuil ? 1 : 0;
+  const lisser = (v, plus) => { for (let j = 0, d = 0; j <= n; j++) if (j === n || voix[j] !== v) { if (j - d < plus && d && j < n) voix.fill(1 - v, d, j); d = j + 1; } };
+  lisser(1, 4); lisser(0, 9);                            // un clic n'est pas une voix, un petit trou dans un mot n'est pas une pause
+  return { db, voix, fond: Math.max(fond, haut - 44), haut };
+}
+/* Range dans la prise ce qui vient d'être dit : sans le clic, sans les blancs autour */
+async function ranger(p, clic) {
+  let x = unir(p.blocs), trace = p.trace, fs = p.fs;
+  p.blocs = []; p.lot = []; p.trace = []; p.recu = 0;
+  if (clic) x = x.subarray(0, Math.max(0, x.length - Math.round(fs * 0.06)));
+  x = await a48(x, fs);
+  const v = relief(x).voix, de = v.indexOf(1), a = v.lastIndexOf(1), avant = p.son.length;
+  if (de >= 0) {
+    let deb = Math.max(0, de * 480 - (avant ? 4800 : 24000)), fin = Math.min(x.length, (a + 1) * 480 + (p.suite ? 7200 : 16800));
+    x = x.slice(deb, fin);
+    if (p.egal && avant) { const g = borne(10 ** ((relief(p.son).haut - relief(x).haut) / 20), 0.05, 200); for (let i = 0; i < x.length; i++) x[i] *= g; }
+    if (avant) {                                         // la pause ne s'entend pas : il reste un souffle entre les deux
+      const dernier = relief(p.son).voix.lastIndexOf(1);
+      if (dernier >= 0) raccourcir(p, Math.min(avant, (dernier + 1) * 480 + 9600));
+    }
+    const la = p.son.length, f = la ? Math.min(FONDU, la, x.length) : 0;
+    p.fil.push(...trace.map(([t, u]) => [t * HZ - deb, u]).filter(([t]) => t >= 0 && t <= x.length).map(([t, u]) => [la - f + t, u]));
+    p.son = la ? souder(p.son, x) : x;
+  }
+  if (p.suite) {                                         // il redisait un morceau du milieu : la suite reprend sa place
+    const s = p.suite, la = p.son.length, f = la ? Math.min(FONDU, la, s.son.length) : 0;
+    p.suite = null;
+    p.fil.push(...s.fil.map(([t, u]) => [la - f + t, u]));
+    if (p.clair.length > la) p.clair = p.clair.slice(0, la);
+    p.son = la ? souder(p.son, s.son) : s.son;
+  }
+  p.version++; p.reprise = p.son.length;
+  return de >= 0;
+}
+/* Ne garde que le début, jusqu'à s */
+function raccourcir(p, s) {
+  if (s >= p.son.length) return;
+  p.son = p.son.slice(0, s);
+  p.clair = p.clair.subarray(0, Math.min(p.clair.length, Math.max(0, s - FONDU)));
+  p.fil = p.fil.filter(([t]) => t <= s);
+  p.version++;
+}
 function finPrise() {
   const p = E.enCours;
   E.enCours = null;
@@ -640,11 +741,21 @@ function finPrise() {
   return p;
 }
 function annulerPrise() {
-  if (E.mode === 'ouvre') { E.jeton++; debrancher(); }
-  else if (E.mode === 'enregistre') { oublierSecours(finPrise().id); annoncer('Prise annulée.'); veiller(); }
-  else return;
+  if (E.mode === 'ouvre') { E.jeton++; if (E.enCours) return enPause(); debrancher(); E.refaire = null; mode('repos'); revenir(); return; }
+  if (E.mode !== 'enregistre' && E.mode !== 'pause') return;
+  taire();
+  const p = finPrise(), refaire = E.refaire;
+  oublierSecours(p.id); veiller();
   E.refaire = null;
   mode('repos'); revenir();
+  annoncer(refaire && p.modifie ? 'Rien n\'a été changé.' : 'Prise annulée.', { action: 'La récupérer', faire: async () => {
+    if (E.mode !== 'repos') return;
+    if (p.texte !== R.texte && E.textes.some(t => t.id === p.texte)) ouvrirTexte(p.texte);
+    E.enCours = p; E.refaire = refaire;
+    if (p.blocs.length) await ranger(p, true);
+    if (!p.son.length) { E.enCours = null; E.refaire = null; return; }
+    lumiere(true); enPause();
+  } });
 }
 function revenir() { if (!texte().corps.trim()) return editer(); P.u = P.debut; plage(); P.y = rideau.scrollTop; P.vers = E.bloc < 0 || !P.lignes.length ? 0 : P.lignes[ligneDe(P.debut)].y; reveiller(); }
 
@@ -654,17 +765,39 @@ const atelier = { w: null, n: 0, attente: new Map(), travail(d) {
     this.w.onmessage = e => { this.attente.get(e.data.id)?.(e.data); this.attente.delete(e.data.id); };
     this.w.onerror = e => { console.error(e.message); for (const f of this.attente.values()) f({ erreur: e.message }); this.attente.clear(); this.w = null; };
   }
-  return new Promise(ok => { const id = ++this.n; this.attente.set(id, ok); this.w.postMessage({ id, ...d }, d.blocs.map(b => b.buffer)); });
+  return new Promise(ok => { const id = ++this.n; this.attente.set(id, ok); this.w.postMessage({ id, ...d }, [d.son, d.clair].filter(Boolean).map(b => b.buffer)); });
 } };
-
+/* Enlève l'écho de ce qui ne l'est pas encore. Dix secondes d'avant servent d'appui. */
+async function eclaircir(p) {
+  if (!R.net || p.source !== 'micro' || p.fini) return;
+  while (p.clair.length < p.son.length) {
+    const v = p.version, de = p.clair.length, d = Math.max(0, de - 480000);
+    p.travaille ??= atelier.travail({ quoi: 'clair', son: p.son.slice(d), de: de - d });
+    const r = await p.travaille;
+    p.travaille = null;
+    if (r.erreur) { console.warn(r.erreur); p.fini = true; return; }        // tant pis pour l'écho, la prise d'abord
+    if (v === p.version && de === p.clair.length) p.clair = unir([p.clair, r.clair]);
+  }
+}
+/* Terminer : le MP3 */
 async function arreter(seul) {
   if (E.mode === 'ouvre') return annulerPrise();
-  if (E.mode !== 'enregistre') return;
-  const p = finPrise();
-  secourir(p);
+  if (E.mode !== 'enregistre' && E.mode !== 'pause') return;
+  const p = E.enCours, direct = E.mode === 'enregistre';
+  taire();
+  $('#annonce').hidden = true;
+  if (direct) {
+    E.mode = 'range'; secourir(p);
+    const redit = p.suite, dit = await ranger(p, seul !== true);
+    if (E.enCours !== p) return;
+    if (redit && !dit) defaire(true);
+  }
+  finPrise();
   mode('traite'); veiller();
-  const r = await atelier.travail({ blocs: p.blocs, fs: p.fs, source: p.source, clic: seul !== true });
+  await eclaircir(p);
+  const n = p.reprise, r = await atelier.travail({ quoi: 'prise', source: p.source, son: p.son.slice(0, n), clair: p.clair.length >= n && n ? p.clair.slice(0, n) : null });
   const refaite = E.refaire && laPrise(E.refaire);
+  if ((r.erreur || r.vide) && !direct) { E.enCours = p; lumiere(true); enPause(); annoncer(r.vide ? 'Je n\'entends pas de voix dans ce morceau.' : 'Le MP3 n\'a pas pu être fait. Réessaie.', { duree: 7000 }); return; }
   E.refaire = null;
   mode('repos'); revenir();
   if (r.erreur) { annoncer('Le MP3 n\'a pas pu être fait. Ta voix est gardée : ferme et rouvre l\'appli pour la récupérer.', { duree: 9000 }); return; }
@@ -674,13 +807,39 @@ async function arreter(seul) {
   if (p.source === 'micro' && !R.microOk) { R.microOk = true; R.nomMicro = nomMicro(); noter(); }
   const neuf = { mp3: r.mp3, duree: r.duree, ondes: r.ondes, cree: Date.now(), source: p.source, bloc: p.bloc, gardee: false };
   if (refaite) {
-    const avant = { ...refaite };
+    const avant = { ...refaite }, brut = await lireBrut(refaite.id);
     Object.assign(refaite, neuf, { cree: refaite.cree });
     oublierSon(refaite.id);
-    garderEnMemoire('prises', refaite);
+    garderEnMemoire('prises', refaite); garderBrut(refaite.id, p);
     ouvrirPrise(refaite.id); arrivee(refaite.id);
-    annoncer('Prise refaite.', { action: 'Reprendre l\'ancienne', faire: () => { Object.assign(refaite, avant); oublierSon(refaite.id); garderEnMemoire('prises', refaite); listerPrises(); } });
-  } else ajouterPrise({ id: p.id, texte: p.texte, nom: prochainNom(E.textes.find(t => t.id === p.texte)), fichier: null, ...neuf });
+    annoncer(p.modifie ? 'Prise modifiée.' : 'Prise refaite.', { action: 'Reprendre l\'ancienne', faire: () => { Object.assign(refaite, avant); oublierSon(refaite.id); garderEnMemoire('prises', refaite); if (brut) base.mettre('reglages', brut, 'brut:' + refaite.id).catch(() => { }); else oublierBrut(refaite.id); listerPrises(); } });
+  } else { garderBrut(p.id, p); ajouterPrise({ id: p.id, texte: p.texte, nom: prochainNom(E.textes.find(t => t.id === p.texte)), fichier: null, ...neuf }); }
+  conseiller();
+}
+/* Le son d'origine reste sur l'appareil : on peut rouvrir une prise, couper dedans, continuer */
+const lireBrut = id => base.lire('reglages', 'brut:' + id).catch(() => null);
+const oublierBrut = id => base.oter('reglages', 'brut:' + id).catch(() => { });
+function garderBrut(id, p) {
+  base.mettre('reglages', { son: Int16Array.from(p.son, v => Math.round(borne(v, -1, 1) * 32767)), reprise: p.reprise, fil: p.fil, cree: Date.now() }, 'brut:' + id)
+    .then(async () => {                                  // les plus vieux laissent la place : 60 sur PC, 15 sur téléphone
+      const l = [...E.prises].sort((a, b) => b.cree - a.cree).slice(MOBILE ? 15 : 60);
+      for (const q of l) await oublierBrut(q.id);
+    }).catch(e => console.warn(e));
+}
+async function modifier(q) {
+  if (E.mode !== 'repos' || !q) return;
+  finirEdition(); lecteur.pause(); $('#annonce').hidden = true;
+  const b = await lireBrut(q.id);
+  let x = b && Float32Array.from(b.son, v => v / 32767);
+  if (!x) try { x = (await new OfflineAudioContext(1, 1, HZ).decodeAudioData(q.mp3.slice(0))).getChannelData(0).slice(); }     // vieille prise : on repart du MP3
+  catch (e) { console.warn(e); return annoncer('Cette prise ne s\'ouvre pas.'); }
+  if (E.mode !== 'repos') return;
+  const i = P.blocs.findIndex(z => z.texte === q.bloc);
+  if (i !== E.bloc) { E.bloc = -1; if (i >= 0) choisirBloc(i); else plage(); }
+  E.refaire = q.id;
+  E.enCours = nouvelle({ texte: q.texte, source: q.source, bloc: q.bloc, son: x, reprise: b ? b.reprise : x.length, fil: b ? b.fil : [[0, P.debut], [x.length, P.fin]], modifie: true, egal: !b });
+  tiroir(null);
+  lumiere(true); enPause();
 }
 function ajouterPrise(p) {
   E.prises.push(p);
@@ -695,11 +854,11 @@ function afficherTemps() {
   const p = E.enCours;
   if (!p) return;
   const muet = !p.entendu && p.temps > (p.source === 'pc' ? 15 : 4), fort = son.fort > 0.6;
-  $('#temps').textContent = horloge(p.entendu ? p.temps - p.voix : 0);
-  const mot = muet ? (p.source === 'pc' ? 'Rien n\'arrive. Lance la voix.' : 'Je ne t\'entends pas') : fort && p.source === 'micro' ? 'Trop fort, recule un peu' : p.source === 'pc' ? 'Je m\'arrête tout seul' : 'Arrêter';
+  $('#temps').textContent = horloge(p.son.length / HZ + (p.entendu ? p.temps - p.voix : 0));
+  const mot = muet ? (p.source === 'pc' ? 'Rien n\'arrive. Lance la voix.' : 'Je ne t\'entends pas') : fort && p.source === 'micro' ? 'Trop fort, recule un peu' : p.source === 'pc' ? 'Je m\'arrête tout seul' : 'Pause';
   if ($('#etat-texte').textContent !== mot) { $('#etat-texte').textContent = mot; $('#etat').classList.toggle('alerte', muet || (fort && p.source === 'micro')); grille.mesurer(); }
 }
-const basculer = () => E.mode === 'repos' ? demarrer() : arreter();
+const basculer = () => ({ repos: () => demarrer(), ouvre: annulerPrise, enregistre: pauser, pause: continuer })[E.mode]?.();
 bouton.onclick = () => { basculer(); bouton.blur(); };
 $('#b-annuler').onclick = annulerPrise;
 $('#b-son').onclick = () => { R.sonVu = true; noter(); $('#d-son').close(); demarrer(E.refaire); };
@@ -710,7 +869,9 @@ document.addEventListener('keydown', e => {
   if (e.code === 'Space' && !champ && !fenetre && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();
     if (!e.repeat) { bouton.classList.add('enfonce'); basculer(); }
-  } else if (e.key === 'Escape' && !fenetre) {
+  } else if (E.mode === 'pause' && !fenetre && !champ && touchePause(e)) e.preventDefault();
+  else if (e.key === 'Enter' && E.mode === 'enregistre' && !fenetre) { e.preventDefault(); arreter(); }
+  else if (e.key === 'Escape' && !fenetre) {
     if (E.mode === 'enregistre' || E.mode === 'ouvre') { e.preventDefault(); annulerPrise(); }
     else if (E.edite) finirEdition();
     else if (E.bloc >= 0 && !champ) choisirBloc(E.bloc);
@@ -726,11 +887,283 @@ document.addEventListener('keyup', e => {
   if (!e.target.closest?.('input:not([type=checkbox]),textarea,select') && !$('dialog[open]')) e.preventDefault();
 });
 addEventListener('blur', () => bouton.classList.remove('enfonce'));
-addEventListener('beforeunload', e => { if (E.mode === 'enregistre' || E.mode === 'traite') { if (E.enCours) secourir(E.enCours); e.preventDefault(); } });
+addEventListener('beforeunload', e => { if (E.mode !== 'repos') { if (E.enCours) secourir(E.enCours); e.preventDefault(); } });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (E.enCours) secourir(E.enCours); if (E.mode === 'repos' && son.source === 'micro') debrancher(); }
+  if (document.hidden) { if (E.enCours) secourir(E.enCours); if ((E.mode === 'repos' || E.mode === 'pause') && son.source === 'micro') debrancher(); }
   else { reveiller(); if (E.mode === 'repos') document.title = 'Mes voix'; if (E.mode === 'enregistre') navigator.wakeLock?.request('screen').then(v => { veille = v; }).catch(() => { }); }
 });
+
+/* ============ En pause : réécouter, revenir en arrière, couper, redire ============ */
+const oreille = new Audio(), piste = $('#m-piste'), BORD = 18;
+const M = { choix: null, ici: -1, fin: 0, geste: null, wav: null, jeton: 0, prepare: false, ferme: null };
+const vueDe = p => p.vu?.version === p.version ? p.vu : (p.vu = { ...relief(p.son), version: p.version });
+
+async function pauser() {
+  if (E.mode !== 'enregistre') return;
+  const p = E.enCours;
+  E.mode = 'range';                                        // le micro n'écrit plus dans la prise
+  const redit = p.suite, dit = await ranger(p, true);
+  if (E.enCours !== p) return;
+  if (redit && !dit) defaire(true);                        // il n'a rien redit : le morceau revient
+  if (p.son.length) { enPause(); if (!dit) annoncer(redit ? 'Je n\'ai rien entendu. J\'ai remis le morceau.' : 'Je n\'ai rien entendu de nouveau.'); return; }
+  finPrise(); oublierSecours(p.id); veiller();
+  E.refaire = null; mode('repos'); revenir();
+  annoncer('Je ne t\'ai pas entendu.', { duree: 9000, ...(p.source === 'micro' ? { action: 'Trouver mon micro', faire: essayerMicro } : {}) });
+}
+function enPause() {
+  const p = E.enCours;
+  M.choix = null; M.ferme = null;
+  veiller(true);
+  mode('pause');
+  suivre(p.reprise); majMontage();
+  resauver(p); eclaircir(p);
+}
+async function continuer() {
+  if (E.mode !== 'pause') return;
+  const p = E.enCours;
+  empiler(p);
+  if (p.reprise < p.son.length) { raccourcir(p, calmer(p, p.reprise, 5)); p.reprise = p.son.length; resauver(p); }
+  capter(p);
+}
+/* Refaire seulement le morceau choisi : la suite attend et reprend sa place après */
+function redire() {
+  if (E.mode !== 'pause' || !M.choix) return;
+  const p = E.enCours, [a, b] = M.choix.map(s => calmer(p, s));
+  empiler(p);
+  p.suite = { son: p.son.slice(b), fil: p.fil.filter(([t]) => t >= b).map(([t, u]) => [t - b, u]) };
+  suivre(a); raccourcir(p, a); p.reprise = p.son.length;
+  capter(p);
+}
+async function capter(p) {
+  taire();
+  M.choix = null; $('#annonce').hidden = true;
+  const jeton = ++E.jeton;
+  if (son.source !== p.source || son.piste?.readyState !== 'live') mode('ouvre');
+  let ok = false;
+  try { ok = await brancher(p.source); } catch (e) { console.error(e); }
+  if (jeton !== E.jeton || E.enCours !== p) return;
+  if (!ok) { defaire(true); return enPause(); }
+  son.tampon = [];
+  Object.assign(p, { blocs: [], lot: [], trace: [], recu: 0, temps: 0, voix: 0, entendu: false, fs: son.fs });
+  lancer();
+}
+
+/* Chaque coupe peut se défaire */
+function empiler(p) {
+  p.pile.push({ son: p.son, clair: p.clair, fil: p.fil, reprise: p.reprise });
+  while (p.pile.length > 30 || p.pile.reduce((a, e) => a + e.son.length, 0) > 1.5e8) p.pile.shift();
+}
+function defaire(muet) {
+  const p = E.enCours, e = p?.pile.pop();
+  if (!e) return;
+  Object.assign(p, e, { suite: null }); p.version++;
+  M.choix = null;
+  if (muet !== true) { taire(); suivre(p.reprise); majMontage(); resauver(p); eclaircir(p); }
+}
+function couper() {
+  if (E.mode !== 'pause' || !M.choix) return;
+  const p = E.enCours, [a, b] = M.choix.map(s => s < 960 ? 0 : s > p.son.length - 960 ? p.son.length : calmer(p, s));
+  M.choix = null;
+  if (b - a < 960) return majMontage();
+  taire(); empiler(p);
+  const avant = vueDe(p), A = p.son.subarray(0, a), B = p.son.subarray(b), f = Math.min(FONDU, A.length, B.length), long = b - a + f;
+  p.clair = p.clair.length === p.son.length ? souder(p.clair.subarray(0, a), p.clair.subarray(b)) : p.clair.subarray(0, Math.min(p.clair.length, Math.max(0, a - FONDU)));
+  p.fil = [...p.fil.filter(([t]) => t <= a), ...p.fil.filter(([t]) => t >= b).map(([t, u]) => [t - long, u])];
+  M.ferme = calme.matches ? null : { a, b, n: p.son.length, db: avant, t0: performance.now(), reprise: p.reprise };
+  p.son = souder(A, B); p.version++;
+  p.reprise = p.reprise >= b ? p.reprise - long : Math.min(p.reprise, a);
+  if (p.reprise > p.son.length - 480) p.reprise = p.son.length;
+  suivre(p.reprise); majMontage(); resauver(p); eclaircir(p); reveiller();
+  annoncer('Morceau coupé.', { action: 'Annuler', faire: () => { if (E.enCours === p && E.mode === 'pause') defaire(); } });
+}
+/* Le creux le plus calme autour de s : on ne coupe jamais au milieu d'un mot */
+function calmer(p, s, m = 9) {
+  const { db } = vueDe(p), c = Math.round(s / 480);
+  let k = c, bas = Infinity;
+  for (let i = Math.max(0, c - m); i <= Math.min(db.length - 1, c + m); i++) { const v = db[i] + Math.abs(i - c) * 0.7; if (v < bas) { bas = v; k = i; } }
+  return borne(k * 480 + 240, 0, p.son.length);
+}
+/* Débuts de phrases, d'après les respirations */
+function phrases(p) {
+  const { voix } = vueDe(p), d = [];
+  for (let i = 0, fin = -99; i < voix.length; i++) if (voix[i]) { if (i - fin > 25 || !d.length || (i - fin > 11 && i - d.at(-1) > 250)) d.push(i); fin = i; }
+  return d.map(i => Math.max(0, i * 480 - 3840));
+}
+function reculer(sens = -1) {
+  if (E.mode !== 'pause') return;
+  const p = E.enCours, d = phrases(p);
+  M.choix = null;
+  viser(sens < 0 ? d.filter(t => t < p.reprise - 12000).pop() ?? 0 : d.find(t => t > p.reprise + 12000) ?? p.son.length);
+}
+function viser(s) {
+  const p = E.enCours;
+  taire(); p.reprise = s;
+  suivre(s); majMontage(); resauver(p);
+}
+/* Le texte se remet là où tu en étais à cet instant de la prise */
+function luA(p, s) {
+  const f = p.fil, i = f.findIndex(([t]) => t >= s);
+  if (!f.length) return P.debut;
+  if (i <= 0) return i ? f.at(-1)[1] : f[0][1];
+  const [t0, u0] = f[i - 1], [t1, u1] = f[i];
+  return u0 + (u1 - u0) * borne((s - t0) / (t1 - t0 || 1), 0, 1);
+}
+function suivre(s) {
+  if (!P.lignes.length) return;
+  P.main = false; P.u = borne(luA(E.enCours, s), P.debut, P.fin);
+  marquer();
+  P.y = P.vers === null ? rideau.scrollTop : P.y; P.vers = hauteur(P.u);
+  reveiller();
+}
+
+/* Réécouter, déjà sans l'écho */
+function enWav(x) {
+  const n = x.length, v = new DataView(new ArrayBuffer(44 + n * 2)), g = Math.min(300, 10 ** ((-17 - relief(x).haut) / 20));
+  [...'RIFF    WAVEfmt '].forEach((c, i) => v.setUint8(i, c.charCodeAt(0)));
+  [...'data'].forEach((c, i) => v.setUint8(36 + i, c.charCodeAt(0)));
+  v.setUint32(4, 36 + n * 2, true); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, HZ, true); v.setUint32(28, HZ * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); v.setUint32(40, n * 2, true);
+  const o = new Int16Array(v.buffer, 44);
+  for (let i = 0; i < n; i++) { const y = x[i] * g, a = Math.abs(y); o[i] = 32767 * (a < 0.7 ? y : Math.sign(y) * (0.7 + 0.28 * Math.tanh((a - 0.7) / 0.28))); }
+  return new Blob([v.buffer], { type: 'audio/wav' });
+}
+async function entendre(a, b) {
+  const p = E.enCours;
+  if (E.mode !== 'pause' || b - a < 480) return;
+  taire();
+  const jeton = M.jeton, v = p.version;
+  if (son.source === 'micro') debrancher();                // sinon un casque Bluetooth passe en qualité téléphone
+  if (M.wav?.p !== p || M.wav.v !== v) {
+    if (IOS && !M.wav) { oreille.src = URL.createObjectURL(enWav(new Float32Array(480))); oreille.play().catch(() => { }); }      // l'iPhone n'autorise le son que sur un doigt posé
+    M.prepare = true; majMontage();
+    await eclaircir(p);
+    if (jeton !== M.jeton || E.enCours !== p || p.version !== v) return;
+    M.prepare = false;
+    if (M.wav) URL.revokeObjectURL(M.wav.url);
+    M.wav = { p, v, url: URL.createObjectURL(enWav(p.clair.length === p.son.length ? p.clair : p.son)) };
+    oreille.src = M.wav.url;
+  }
+  M.ici = a; M.fin = b;
+  oreille.currentTime = a / HZ;
+  oreille.play().catch(e => { if (e.name !== 'AbortError') { console.warn(e); annoncer('Lecture impossible. Réessaie.'); } });
+  reveiller();
+}
+function taire() {
+  M.jeton++; M.prepare = false;
+  if (!oreille.paused) oreille.pause();
+  if (M.ici >= 0) { M.ici = -1; if (E.mode === 'pause') suivre(E.enCours.reprise); }
+}
+for (const f of ['play', 'pause', 'ended']) oreille.addEventListener(f, () => { if (E.mode === 'pause') { if (f === 'ended') taire(); majMontage(); reveiller(); } });
+function battreMontage() {
+  if (M.ici >= 0 && !oreille.paused) {
+    M.ici = Math.max(M.ici, oreille.currentTime * HZ);
+    if (M.ici >= M.fin) taire(); else suivre(M.ici);
+  }
+  dessinerMontage();
+  return M.ici >= 0 || !!M.ferme;
+}
+
+function majMontage() {
+  const p = E.enCours;
+  if (E.mode !== 'pause' || !p) return;
+  const c = M.choix, joue = M.ici >= 0 || M.prepare, coupe = p.reprise < p.son.length;
+  $('#m-aide').textContent = c ? 'Morceau choisi : ' + secondes((c[1] - c[0]) / HZ) + '. Tire les bords pour ajuster.' : coupe ? 'Ce qui est après le trait orange ne sera pas gardé.' : 'Tu reprends au trait orange. Glisse sur l\'onde pour couper.';
+  $('#m-ecouter span').textContent = M.prepare ? 'Je prépare' : joue ? 'Stop' : 'Écouter';
+  $('#m-ecouter use').setAttribute('href', joue ? '#i-pause' : '#i-lire');
+  $('#m-reculer').hidden = !!c;
+  for (const b of ['#m-couper', '#m-redire']) $(b).hidden = !c;
+  $('#m-defaire').hidden = !p.pile.length || !!c;
+  const t = $('#m-reprise');
+  t.hidden = !!c; t.setAttribute('aria-valuemax', Math.round(p.son.length / HZ)); t.setAttribute('aria-valuenow', Math.round(p.reprise / HZ)); t.setAttribute('aria-valuetext', secondes(p.reprise / HZ));
+  $('#temps').textContent = horloge(p.reprise / HZ);
+  dessinerMontage();
+}
+function dessinerMontage() {
+  const p = E.enCours, c = piste.firstElementChild, W = c.clientWidth, H = c.clientHeight;
+  if (E.mode !== 'pause' || !p || !W) return;
+  const d = Math.min(2, devicePixelRatio || 1), x = c.getContext('2d'), L = W - 2 * BORD;
+  if (c.width !== Math.round(W * d) || c.height !== Math.round(H * d)) { c.width = Math.round(W * d); c.height = Math.round(H * d); }
+  x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, W, H);
+  let f = M.ferme, k = 0;
+  if (f) { k = borne((performance.now() - f.t0) / 260, 0, 1); k = 1 - (1 - k) ** 3; if (k >= 1) f = M.ferme = null; }
+  const v = f ? f.db : vueDe(p), n = Math.max(1, f ? f.n : p.son.length), trou = f ? (f.b - f.a) * k : 0, tot = n - trou;
+  const X = s => BORD + (f ? s < f.a ? s : s < f.b ? f.a + (s - f.a) * (1 - k) : s - trou : s) / tot * L;
+  const S = px => { const s = (px - BORD) / L * tot; return !f || s < f.a ? s : s < f.b - trou ? f.a + (s - f.a) / (1 - k) : s + trou; };
+  const reprise = f ? f.reprise : p.reprise, ch = M.choix;
+  if (ch) { x.fillStyle = 'rgba(255,138,53,.2)'; x.beginPath(); x.roundRect(X(ch[0]), 1, Math.max(2, X(ch[1]) - X(ch[0])), H - 2, 8); x.fill(); }
+  x.lineCap = 'round'; x.lineWidth = 3;
+  const N = Math.floor(L / 5), haut = v.haut, bas = v.fond;
+  for (let i = 0; i < N; i++) {
+    const px = BORD + i * 5 + 2.5, a = Math.floor(S(px - 2.5) / 480), b = Math.max(a + 1, Math.ceil(S(px + 2.5) / 480)), s = S(px);
+    let m = -200;
+    for (let j = Math.max(0, a); j < b && j < v.db.length; j++) if (v.db[j] > m) m = v.db[j];
+    const h = Math.max(0.5, borne((m - bas) / (haut - bas || 1), 0, 1.06) ** 1.35 * (H - 14)) / 2, dans = ch && s >= ch[0] && s <= ch[1];
+    const garde = s < reprise, passe = M.ici >= 0 && s > M.ici;
+    x.globalAlpha = ch && !dans ? 0.35 : passe && garde ? 0.5 : 1;
+    x.strokeStyle = dans ? '#ffb27d' : garde || ch ? LOGO_NUIT[Math.round(borne(s / n, 0, 1) * (LOGO_NUIT.length - 1))] : 'rgba(255,255,255,.17)';
+    x.beginPath(); x.moveTo(px, H / 2 - h); x.lineTo(px, H / 2 + h); x.stroke();
+  }
+  x.globalAlpha = 1;
+  if (ch) for (const s of ch) { x.fillStyle = '#ff8a35'; x.beginPath(); x.roundRect(X(s) - 2.5, 1, 5, H - 2, 2.5); x.fill(); x.fillStyle = '#fff'; x.fillRect(X(s) - 0.5, H / 2 - 7, 1, 14); }
+  if (M.ici >= 0) { x.fillStyle = '#fff'; x.fillRect(X(M.ici) - 1, 0, 2, H); }
+  $('#m-reprise').style.transform = `translateX(${X(reprise).toFixed(1)}px)`;
+}
+/* Sur l'onde : un clic écoute, un glissé choisit un morceau, le trait orange se tire */
+const ou = (e, p) => { const r = piste.getBoundingClientRect(); return Math.round(borne((e.clientX - r.left - BORD) / (r.width - 2 * BORD), 0, 1) * p.son.length); };
+piste.onpointerdown = e => {
+  const p = E.enCours;
+  if (E.mode !== 'pause' || !p || e.button) return;
+  e.preventDefault(); piste.setPointerCapture(e.pointerId);
+  const r = piste.getBoundingClientRect(), prise = e.pointerType === 'mouse' ? 13 : 24, pres = s => Math.abs(r.left + BORD + s / p.son.length * (r.width - 2 * BORD) - e.clientX) <= prise, s = ou(e, p), c = M.choix;
+  if (c && pres(c[0])) M.geste = { fixe: c[1], bouge: true };
+  else if (c && pres(c[1])) M.geste = { fixe: c[0], bouge: true };
+  else if (!c && pres(p.reprise)) { M.geste = { trait: true }; taire(); }
+  else M.geste = { fixe: s, x0: e.clientX, bouge: false };
+};
+piste.onpointermove = e => {
+  const g = M.geste, p = E.enCours;
+  if (!g || !p) { if (p && E.mode === 'pause') { const r = piste.getBoundingClientRect(), pres = s => Math.abs(r.left + BORD + s / p.son.length * (r.width - 2 * BORD) - e.clientX) <= 13; piste.classList.toggle('tire', M.choix ? M.choix.some(pres) : pres(p.reprise)); } return; }
+  const s = ou(e, p);
+  if (g.trait) { p.reprise = s > p.son.length - 4800 ? p.son.length : s; suivre(p.reprise); majMontage(); return; }
+  if (!g.bouge && Math.abs(e.clientX - g.x0) < 6) return;
+  if (!g.bouge) { g.bouge = true; taire(); }
+  M.choix = [Math.min(g.fixe, s), Math.max(g.fixe, s)];
+  majMontage();
+};
+piste.onpointerup = e => {
+  const g = M.geste, p = E.enCours;
+  M.geste = null;
+  if (!g || !p || E.mode !== 'pause') return;
+  if (g.trait) return viser(p.reprise >= p.son.length ? p.son.length : calmer(p, p.reprise));
+  const s = ou(e, p), c = M.choix;
+  if (g.bouge) { if (c && c[1] - c[0] < 2400) M.choix = null; return majMontage(); }
+  if (c && (s < c[0] || s > c[1])) { M.choix = null; taire(); return majMontage(); }
+  entendre(s, c ? c[1] : s < p.reprise ? p.reprise : p.son.length);
+};
+piste.onpointercancel = () => { M.geste = null; };
+$('#m-ecouter').onclick = e => {
+  e.currentTarget.blur();
+  if (M.ici >= 0 || M.prepare) { taire(); return majMontage(); }
+  const p = E.enCours, c = M.choix;
+  if (c) entendre(...c); else entendre(0, p.reprise);
+};
+$('#m-reculer').onclick = e => { e.currentTarget.blur(); reculer(); };
+$('#m-couper').onclick = e => { e.currentTarget.blur(); couper(); };
+$('#m-redire').onclick = e => { e.currentTarget.blur(); redire(); };
+$('#m-defaire').onclick = e => { e.currentTarget.blur(); defaire(); };
+$('#b-finir').onclick = e => { e.currentTarget.blur(); arreter(); };
+/* Les touches pendant la pause */
+function touchePause(e) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') return defaire(), true;
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  switch (e.key) {
+    case 'Enter': arreter(); return true;
+    case 'ArrowLeft': reculer(); return true;
+    case 'ArrowRight': reculer(1); return true;
+    case 'Backspace': case 'Delete': couper(); return true;
+    case 'Escape': if (M.choix) { M.choix = null; majMontage(); } else taire(); return true;
+  }
+  return false;
+}
 
 /* Source : mon micro ou le son du PC */
 function source(s) {
@@ -760,6 +1193,7 @@ function vue(p) {
 <canvas class="onde"></canvas><i class="sceau"><svg><use href="#i-ok"/></svg></i></div>
 <div class="actes"><div><button type="button" class="garder relief"><svg><use href="#i-ok"/></svg><span>Garder</span></button><p class="range"><span></span></p>
 <button type="button" class="envoyer outil"><svg><use href="#i-envoyer"/></svg>Envoyer</button>
+<button type="button" class="modifier outil"><svg><use href="#i-couper"/></svg>Modifier</button>
 <button type="button" class="refaire outil"><svg><use href="#i-refaire"/></svg>Refaire</button>
 <button type="button" class="jeter outil" aria-label="Supprimer"><svg><use href="#i-jeter"/></svg></button></div></div>`;
   const q = s => v.querySelector(s), id = p.id, moi = () => laPrise(id), champ = q('input');
@@ -772,6 +1206,7 @@ function vue(p) {
   champ.onchange = () => renommer(moi(), champ.value);
   q('.garder').onclick = e => { garder(moi()); e.currentTarget.blur(); };
   q('.envoyer').onclick = () => envoyer(moi());
+  q('.modifier').onclick = e => { e.currentTarget.blur(); modifier(moi()); };
   q('.refaire').onclick = e => { e.currentTarget.blur(); demarrer(id); };
   q('.jeter').onclick = e => { e.currentTarget.blur(); jeter(moi()); };
   vues.set(p.id, v);
@@ -872,6 +1307,10 @@ const partageable = () => { try { return MOBILE && !!navigator.canShare?.({ file
 const auDossier = () => DOSSIER && !MOBILE;
 
 const cache = d => d.name.startsWith('.');         // un dossier caché : il n'y retrouverait pas ses MP3
+/* L'icône du bureau était rangée dans « .icone », elle a déménagé : on enlève ce dossier, seulement s'il ne contient rien d'autre */
+async function menage(d) {
+  try { const v = await d.getDirectoryHandle('.icone'); await v.removeEntry('Mes voix.ico').catch(() => { }); await d.removeEntry('.icone'); } catch { }
+}
 async function choisirDossier() {
   try {
     const pris = await showDirectoryPicker({ id: 'mes-mp3', mode: 'readwrite', startIn: 'music' });
@@ -879,6 +1318,7 @@ async function choisirDossier() {
     const d = E.dossier = await pris.getDirectoryHandle('Mes voix', { create: /^musi(c|que)$/i.test(pris.name) }).catch(() => pris);      // il a pris Musique : ça va dans Musique, Mes voix
     base.mettre('reglages', d, 'dossier').catch(() => { });
     montrerDossier();
+    menage(d);
     return d;
   } catch (e) {
     if (e.name === 'AbortError') annoncer('Pas de dossier choisi. Quand Chrome demande, clique sur « Autoriser ».', { duree: 6000 });
@@ -889,7 +1329,7 @@ async function choisirDossier() {
 async function dossierPret() {
   if (!E.dossier) return choisirDossier();
   try {
-    if (await E.dossier.queryPermission({ mode: 'readwrite' }) === 'granted' || await E.dossier.requestPermission({ mode: 'readwrite' }) === 'granted') return E.dossier;
+    if (await E.dossier.queryPermission({ mode: 'readwrite' }) === 'granted' || await E.dossier.requestPermission({ mode: 'readwrite' }) === 'granted') { menage(E.dossier); return E.dossier; }
     annoncer('Chrome a besoin de ton accord pour écrire dans le dossier.');
     return null;
   } catch (e) { console.warn(e); return choisirDossier(); }
@@ -980,9 +1420,10 @@ function retirer(p) {
   oublierSon(p.id);
   E.prises = E.prises.filter(x => x !== p);
   base.oter('prises', p.id).catch(() => { });
+  const brut = lireBrut(p.id).then(b => { oublierBrut(p.id); return b; });
   const v = vues.get(p.id), fin = () => { vues.delete(p.id); v?.remove(); if (E.ouverte === p.id) E.ouverte = null; listerPrises(); if (!prisesDuTexte().length || $('#prises').dataset.tiroir === 'apercu') tiroir(null); };
   if (v && !calme.matches) v.animate([{ height: v.offsetHeight + 'px', opacity: 1 }, { height: 0, marginBottom: 0, opacity: 0 }], { duration: 260, easing: 'ease-in' }).onfinish = fin; else fin();
-  annoncer('Prise supprimée.', { action: 'Annuler', faire: () => { E.prises.push(p); garderEnMemoire('prises', p); if (p.texte === R.texte) { E.ouverte = p.id; listerPrises(p.id); if (!large.matches) tiroir('plein'); } } });
+  annoncer('Prise supprimée.', { action: 'Annuler', faire: () => { E.prises.push(p); garderEnMemoire('prises', p); brut.then(b => { if (b) base.mettre('reglages', b, 'brut:' + p.id).catch(() => { }); }); if (p.texte === R.texte) { E.ouverte = p.id; listerPrises(p.id); if (!large.matches) tiroir('plein'); } } });
 }
 function montrerDossier() {
   const n = E.dossier?.name;
@@ -1006,9 +1447,14 @@ rideau.addEventListener('pointerdown', () => { if (!large.matches && $('#prises'
 async function listerMicros() {
   const s = $('#r-micro');
   let m = [];
-  try { m = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId && !['default', 'communications'].includes(d.deviceId)); } catch { }
+  let defaut = '';
+  try {
+    const tous = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId);
+    m = tous.filter(d => !['default', 'communications'].includes(d.deviceId));
+    defaut = nomPropre(tous.find(d => d.deviceId === 'default')?.label || '');
+  } catch { }
   s.textContent = '';
-  s.append(new Option('Celui de l\'appareil', ''), ...m.map((d, i) => new Option(d.label.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, '') || 'Micro ' + (i + 1), d.deviceId)));
+  s.append(new Option('Celui de l\'appareil' + (defaut ? ' (' + defaut + ')' : ''), ''), ...m.map((d, i) => new Option(nomPropre(d.label) || 'Micro ' + (i + 1), d.deviceId)));
   s.value = m.some(d => d.deviceId === R.micro) ? R.micro : '';
 }
 $('#b-reglages').onclick = async () => {
@@ -1020,7 +1466,7 @@ $('#b-reglages').onclick = async () => {
 function battre() { $('#r-niveau').value = son.niveau; if ($('#d-reglages').open && son.source === 'micro') requestAnimationFrame(battre); else $('#r-niveau').value = 0; }
 $('#d-reglages').onclose = veiller;
 $('#r-micro').onchange = async e => { R.micro = e.target.value; noter(); debrancher(); if (await brancher('micro')) battre(); };
-$('#r-bruit').onchange = async e => { R.bruit = e.target.checked; noter(); debrancher(); if (R.source === 'micro' && await brancher('micro')) battre(); };
+$('#r-net').onchange = e => { R.net = e.target.checked; noter(); };
 $('#r-attend').onchange = e => { R.attend = e.target.checked; noter(); };
 const taille = d => { R.taille = borne(R.taille + d, -4, 5); noter(); mesurer(); P.y = rideau.scrollTop; };
 $('#plus-petit').onclick = () => taille(-1);
@@ -1097,33 +1543,59 @@ async function installer() {
 }
 /* Le micro : celui de l'appareil d'abord. S'il n'entend rien, tous les autres sont écoutés en même temps
    et celui qui entend la voix prend la place. */
-const nomMicro = () => {
-  const l = (son.piste?.label || '').replace(/^(par défaut|default|communications)(\s*-\s*|$)/i, '').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, '');
-  return l.match(/^micro(?:phone)? \((?:\d+- ?)?(.+)\)$/i)?.[1] || l;
-};
+const nomPropre = t => { const l = t.replace(/^(par défaut|default|communications)(\s*-\s*|$)/i, '').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, ''); return l.match(/^micro(?:phone)? \((?:\d+- ?)?(.+)\)$/i)?.[1] || l; };
+const nomMicro = () => nomPropre(son.piste?.label || '');
 const COPIE_DU_PC = /mixage|stereo mix|\bcable\b|vb-audio|voicemeeter|loopback|steam streaming|what u hear|wave out/i;      // ces entrées-là entendent la musique du PC, pas la voix
-async function autresMicros() {
+async function autresMicros(avecLeMien) {
   const ctx = new AudioContext(), t = new Float32Array(2048), actuel = son.piste?.label || '', ouverts = [];
   let fini = false;
-  const liste = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter(d => d.kind === 'audioinput' && d.deviceId && !['default', 'communications'].includes(d.deviceId) && !COPIE_DU_PC.test(d.label) && !(d.label && actuel.endsWith(d.label)));
-  for (const d of liste) navigator.mediaDevices.getUserMedia(reglagesMicro(d.deviceId)).then(flux => {
-    if (fini) return flux.getTracks().forEach(p => p.stop());
+  const poser = (flux, m) => {
     const oreille = new AnalyserNode(ctx, { fftSize: t.length });
     ctx.createMediaStreamSource(flux).connect(oreille);
-    ouverts.push({ id: d.deviceId, flux, oreille, fond: -55, fort: -120, voix: 0 });
+    ouverts.push({ flux, oreille, fond: -55, fort: -120, voix: 0, suite: [], ...m });
+  };
+  const liste = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter(d => d.kind === 'audioinput' && d.deviceId && !['default', 'communications'].includes(d.deviceId) && !COPIE_DU_PC.test(d.label) && !(d.label && actuel.endsWith(d.label)));
+  if (avecLeMien && liste.length && son.flux) poser(son.flux, { mien: true, nom: nomMicro() });
+  for (const d of liste) navigator.mediaDevices.getUserMedia(reglagesMicro(d.deviceId)).then(flux => {
+    if (fini) return flux.getTracks().forEach(p => p.stop());
+    poser(flux, { id: d.deviceId, nom: nomPropre(d.label) });
   }, () => { });
   return {
+    nombre: liste.length, ouverts,
     trouver() {
       for (const m of ouverts) {
         m.oreille.getFloatTimeDomainData(t);
         const db = 10 * Math.log10(t.reduce((a, v) => a + v * v, 0) / t.length + 1e-12);
+        m.suite.push(db);
         m.fond = Math.max(-80, m.fond + (db - m.fond) * (db < m.fond ? 0.6 : 0.004));
         if (db > Math.max(m.fond + 9, -63)) { m.voix++; m.fort = Math.max(m.fort, db); }
       }
       return ouverts.some(m => m.voix >= 10) ? ouverts.filter(m => m.voix >= 5).sort((a, b) => (b.fort - b.fond) - (a.fort - a.fond))[0].id : null;
     },
-    fermer() { fini = true; ouverts.forEach(m => m.flux.getTracks().forEach(p => p.stop())); ctx.close(); }
+    fermer() { fini = true; ouverts.forEach(m => m.mien || m.flux.getTracks().forEach(p => p.stop())); ctx.close(); }
   };
+}
+/* Une seule fois, pendant une prise : un autre micro entend-il plus net ? Près de la bouche, la voix ressort bien du silence ; loin, la pièce la noie. */
+let meilleur = null;
+async function comparerMicros() {
+  if (MOBILE || R.compare || R.source !== 'micro') return;
+  const l = await autresMicros(true), t0 = performance.now(), parle = () => Math.max(0, ...l.ouverts.map(m => m.voix));
+  if (!l.nombre) { R.compare = true; noter(); }
+  while (l.nombre && E.mode === 'enregistre' && performance.now() - t0 < 15000 && parle() < 55) { await new Promise(r => setTimeout(r, 80)); l.trouver(); }
+  l.fermer();
+  if (!l.nombre || parle() < 25) return;
+  R.compare = true; noter();
+  const net = m => { const t = m.suite.slice().sort((a, b) => a - b), q = k => t[Math.floor(t.length * k)] ?? -120; return q(0.9) - q(0.2); };
+  const mien = l.ouverts.find(m => m.mien), autre = l.ouverts.filter(m => !m.mien && m.fort > -60 && m.voix >= 20).sort((a, b) => net(b) - net(a))[0];
+  if (mien && autre && net(autre) > net(mien) + 5) meilleur = { id: autre.id, nom: autre.nom };
+}
+function conseiller() {
+  const m = meilleur;
+  meilleur = null;
+  if (m) annoncer(`« ${m.nom} » t’entend plus net que ton micro actuel.`, { duree: 20000, action: 'Le prendre', faire: () => {
+    R.micro = m.id; R.nomMicro = m.nom; noter(); debrancher();
+    annoncer('C\'est fait. Refais ta prise, elle sera plus nette.');
+  } });
 }
 async function essayerMicro() {
   if (E.mode !== 'repos' || essai === 'ecoute' || essai === 'cherche') return;
@@ -1224,7 +1696,7 @@ const grille = (() => {
       x.drawImage(halo, cx - loin0, cy - loin0, loin0 * 2, loin0 * 2);
       x.globalAlpha = 1;
     }
-    if (son.source) for (const { R, pts } of anneaux) {
+    if (son.source && E.mode !== 'pause') for (const { R, pts } of anneaux) {
       const l = R - r0;
       let v = niveauA(l / 1050) * Math.exp(-l / Math.max(330, W * 0.42));
       if (vif) v = Math.max(v, (0.2 + 0.1 * Math.sin(t / 420)) * Math.exp(-l / 26));
@@ -1242,7 +1714,7 @@ const grille = (() => {
   }
   return {
     mesurer, nuit(n) { but = n ? 1 : 0; if (document.startViewTransition || calme.matches) noir = but; reveiller(); },
-    battre(t, dt) { if (noir !== but) noir = Math.abs(but - noir) < 0.01 ? but : noir + (but - noir) * (1 - Math.exp(-dt / 0.12)); const m = peindre(t); return noir !== but || m > 0.02 || E.mode === 'enregistre' || !!son.source; }
+    battre(t, dt) { if (noir !== but) noir = Math.abs(but - noir) < 0.01 ? but : noir + (but - noir) * (1 - Math.exp(-dt / 0.12)); const m = peindre(t); return noir !== but || m > 0.02 || E.mode === 'enregistre' || (!!son.source && E.mode !== 'pause'); }
   };
 })();
 
@@ -1280,7 +1752,7 @@ const anneau = (() => {
     x.globalAlpha = 1;
   }
   return { mesurer, dessiner, battre(t, dt) {
-    const lit = E.mode === 'enregistre' && P.fin > P.debut, but = lit ? borne((P.u - P.debut) / (P.fin - P.debut), 0, 1) : 1;
+    const lit = (E.mode === 'enregistre' || E.mode === 'pause') && P.fin > P.debut, but = lit ? borne((P.u - P.debut) / (P.fin - P.debut), 0, 1) : 1;
     vu = calme.matches || Math.abs(but - vu) < 0.0015 ? but : vu + (but - vu) * (1 - Math.exp(-dt / (lit ? 0.12 : 0.2)));
     if (E.mode === 'traite') angle += dt * 7.5; else angle = 0;
     dessiner();
@@ -1297,12 +1769,13 @@ function battement(t) {
   let encore = defiler(dt);
   encore = grille.battre(t, dt) || encore;
   encore = anneau.battre(t, dt) || encore;
-  if (E.enCours) { afficherTemps(); encore = true; }
+  if (E.mode === 'enregistre') { afficherTemps(); encore = true; }
+  if (E.mode === 'pause') encore = battreMontage() || encore;
   if (joue && !lecteur.paused) { const p = laPrise(joue); if (p) onde(p); encore = true; }
   if (encore) requestAnimationFrame(battement); else tourne = false;
 }
 let attenteTaille;
-new ResizeObserver(() => { cancelAnimationFrame(attenteTaille); attenteTaille = requestAnimationFrame(() => { mesurer(); grille.mesurer(); dessinerMolette(); prisesDuTexte().forEach(onde); if (E.mode === 'enregistre') poser(hauteur(P.u)); }); }).observe($('#lecture'));
+new ResizeObserver(() => { cancelAnimationFrame(attenteTaille); attenteTaille = requestAnimationFrame(() => { mesurer(); grille.mesurer(); dessinerMolette(); prisesDuTexte().forEach(onde); if (E.mode === 'enregistre' || E.mode === 'pause') poser(hauteur(P.u)); dessinerMontage(); }); }).observe($('#lecture'));
 
 /* Un lien peut arriver avec un texte dedans : page#texte=nom%0Atexte (rien ne part sur internet) */
 function recevoirLien(h) {
@@ -1336,8 +1809,7 @@ if (fil) fil.onmessage = async ({ data: d }) => {
   $('[data-pas=dossier]').hidden = !auDossier();
   $('[data-pas=appli]').hidden = !INSTALLABLE && !IOS;
   if (enAppli.matches && !R.installee) { R.installee = true; noter(); }
-  $('#l-bruit').hidden = !navigator.mediaDevices?.getSupportedConstraints?.().noiseSuppression;
-  $('#r-attend').checked = R.attend; $('#r-bruit').checked = R.bruit;
+  $('#r-attend').checked = R.attend; $('#r-net').checked = R.net;
   source(R.source);
   if (fil) { fil.postMessage({ ouvre: ici }); await new Promise(r => setTimeout(r, 120)); }   // l'autre fenêtre range son texte avant qu'on lise
   let secours = [];
@@ -1361,12 +1833,19 @@ if (fil) fil.onmessage = async ({ data: d }) => {
   for (const s of secours) (lots.get(s.prise) || lots.set(s.prise, []).get(s.prise)).push(s);
   for (const [id, l] of lots) {
     l.sort((a, b) => a.n - b.n);
-    const { fs, source: src, texte: tx, bloc } = l.at(-1), r = await atelier.travail({ blocs: l.map(s => new Float32Array(s.son)), fs, source: src });
+    const { source: src, texte: tx, bloc } = l.at(-1), bouts = [];
+    for (let i = 0, j; i < l.length; i = j) { for (j = i; j < l.length && l[j].fs === l[i].fs;) j++; bouts.push(await a48(unir(l.slice(i, j).map(s => new Float32Array(s.son))), l[i].fs)); }
+    const p = nouvelle({ source: src, son: unir(bouts) });
+    p.reprise = p.son.length;
+    await eclaircir(p);
+    const r = await atelier.travail({ quoi: 'prise', source: src, son: p.son.slice(), clair: p.clair.length === p.son.length ? p.clair.slice() : null });
     if (r.erreur) continue;
     await oublierSecours(id);
     if (r.vide) continue;
-    const t = E.textes.find(q => q.id === tx) || texte();
-    ajouterPrise({ id: uid(), texte: t.id, nom: prochainNom(t), fichier: null, mp3: r.mp3, duree: r.duree, ondes: r.ondes, cree: Date.now(), source: src, bloc, gardee: false });
+    const t = E.textes.find(q => q.id === tx) || texte(), neuve = uid();
+    p.fil = [[0, P.debut], [p.son.length, P.fin]];
+    garderBrut(neuve, p);
+    ajouterPrise({ id: neuve, texte: t.id, nom: prochainNom(t), fichier: null, mp3: r.mp3, duree: r.duree, ondes: r.ondes, cree: Date.now(), source: src, bloc, gardee: false });
     annoncer('J\'ai récupéré ta prise interrompue.', { duree: 6000 });
   }
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });

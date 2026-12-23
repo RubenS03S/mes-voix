@@ -5,7 +5,7 @@ os.makedirs(D+'icones',exist_ok=True)
 lire=lambda f:open(S+f,encoding='utf-8').read()
 b64=lambda f:base64.b64encode(open(S+f,'rb').read()).decode()
 h=lire('gabarit.html')
-atelier="const LAME='"+b64('lame.wasm')+"';\n"+lire('lame.js')+'\n'+lire('atelier.js')
+atelier="const LAME='"+b64('lame.wasm')+"',ECHO='"+b64('echo.wasm')+"',POIDS='"+b64('echo.f16')+"';\n"+lire('lame.js')+'\n'+lire('atelier.js')
 for cle,v in (('/*STYLE*/',lire('style.css').replace('/*POLICE*/',b64('dmsans.woff2'))),('/*CAPTEUR*/',lire('capteur.js')),('/*ATELIER*/',atelier),('/*APPLI*/',lire('app.js').replace("\\'",'’').replace('« ','«\u00a0').replace(' »','\u00a0»'))):
     assert h.count(cle)==1 and '</script' not in v.lower(),cle; h=h.replace(cle,v)
 open(D+'index.html','w',encoding='utf-8').write(h)
