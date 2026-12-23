@@ -7,7 +7,22 @@ const calme = matchMedia('(prefers-reduced-motion:reduce)'), large = matchMedia(
 const MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 2 && /Mac/.test(navigator.userAgent));
 const SON_PC = !MOBILE && !!navigator.mediaDevices?.getDisplayMedia;   // le son du PC n'existe que sur ordinateur
 const DOSSIER = 'showDirectoryPicker' in window;                       // Chrome sait écrire dans un dossier
+const IOS = MOBILE && !/Android/i.test(navigator.userAgent);
+const INSTALLABLE = 'onbeforeinstallprompt' in window;                 // Chrome sait installer la page comme un logiciel
 const adresse = id => URL.createObjectURL(new Blob([$(id).textContent], { type: 'text/javascript' }));
+
+/* ============ Les 4 couleurs du logo : bleu, violet, orange, vert ============ */
+const LOGO = '#2d5ed8 #4957d2 #5c50cb #6c48c3 #7940b9 #994ea9 #be5786 #da6457 #ee7420 #d68100 #b29000 #849c13 #4ea336'.split(' ');
+const LOGO_NUIT = '#4d8bff #6a82fe #8279fc #9570f7 #a566f2 #bf6fd8 #df74ab #f47d6e #ff8a35 #eb9d18 #cbb10d #a0c334 #6fd04f'.split(' ');
+/* Le même dégradé posé en rond, comme le cercle du logo. Il part du bas et finit en vert. */
+function roue(x, cx, cy, nuit) {
+  const l = nuit ? LOGO_NUIT : LOGO;
+  if (!x.createConicGradient) return l[0];
+  const g = x.createConicGradient(Math.PI / 2, cx, cy);
+  l.forEach((c, i) => g.addColorStop(0.024 + 0.952 * i / (l.length - 1), c));
+  for (const q of [0, 1]) g.addColorStop(q, nuit ? '#12afd8' : '#0081b8');        // le vert rejoint le bleu sans couture
+  return g;
+}
 
 /* ============ Mémoire : tout reste sur l'appareil ============ */
 const base = (() => {
@@ -56,7 +71,7 @@ const texte = () => E.textes.find(t => t.id === R.texte);
 const laPrise = id => E.prises.find(p => p.id === id);
 const prisesDuTexte = () => E.prises.filter(p => p.texte === R.texte).sort((a, b) => b.cree - a.cree);
 
-const EXEMPLE = 'Appuie sur le bouton rouge et lis ce texte à voix haute.\n\nJe défile quand tu parles, je t\'attends quand tu t\'arrêtes.\n\nTouche une ligne pour n\'enregistrer qu\'elle.\n\nAppuie encore quand tu as fini. Ta prise arrive dans la liste, sans les blancs et au bon volume.';
+const EXEMPLE = 'Appuie sur le gros bouton bleu et lis ce texte à voix haute.\n\nJe défile quand tu parles, je t\'attends quand tu t\'arrêtes.\n\nTouche une ligne pour n\'enregistrer qu\'elle.\n\nAppuie encore quand tu as fini. Ta prise arrive dans la liste, sans les blancs et au bon volume.';
 
 /* ============ Noms ============ */
 const propre = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/œ/gi, 'oe').replace(/æ/gi, 'ae').replace(/['’]/g, '-').replace(/[^\w\s.-]/g, '').trim().replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 70).replace(/^(con|prn|aux|nul|com\d|lpt\d)$/i, '$1-voix');
@@ -296,7 +311,9 @@ document.addEventListener('paste', e => {
 $('#b-coller').onclick = coller;
 $('#b-modifier').onclick = () => { if (E.edite) finirEdition(); else { editer(); saisie.focus(); } };
 $('#b-tout').onclick = () => choisirBloc(E.bloc);
-$('#titre').onfocus = e => setTimeout(() => e.target.select(), 0);
+/* Au clic, tout le nom est sélectionné, sauf si on a déjà commencé à taper */
+const toutChoisir = c => { const v = c.value; setTimeout(() => { if (c.value === v) c.select(); }, 0); };
+$('#titre').onfocus = e => toutChoisir(e.target);
 $('#titre').oninput = e => {
   const t = texte();
   t.titre = e.target.value; t.auto = !t.titre.trim(); t.base = propre(t.titre); t.maj = Date.now();
@@ -348,19 +365,19 @@ function dessinerMolette() {
   const x = toile.getContext('2d'), nuit = racine.classList.contains('nuit'), rayon = W / 2, pas = 0.135;
   x.scale(d, d);
   const g = x.createLinearGradient(0, 0, W, 0);
-  for (const [k, c] of nuit ? [[0, '#01161b'], [.5, '#1d6b7b'], [1, '#01161b']] : [[0, '#0a2f38'], [.5, '#2f8091'], [1, '#0a2f38']]) g.addColorStop(k, c);
+  for (const [k, c] of nuit ? [[0, '#060c1c'], [.5, '#2c52b4'], [1, '#060c1c']] : [[0, '#0f1f4a'], [.5, '#3f74ee'], [1, '#0f1f4a']]) g.addColorStop(k, c);
   x.fillStyle = g; x.fillRect(0, 0, W, H);
   for (let k = -12; k <= 12; k++) {
     const a = k * pas + (tour / rayon) % pas;
     if (Math.abs(a) > 1.5) continue;
     const c = Math.cos(a), px = rayon + Math.sin(a) * rayon, l = Math.max(0.6, 3.6 * c);
-    x.fillStyle = `rgba(0,14,18,${0.62 * c + 0.1})`; x.fillRect(px - l / 2, 0, l, H);
+    x.fillStyle = `rgba(4,10,34,${0.62 * c + 0.1})`; x.fillRect(px - l / 2, 0, l, H);
     x.fillStyle = `rgba(255,255,255,${0.42 * c * c})`; x.fillRect(px + l / 2, 0, Math.max(0.4, 1.3 * c), H);
   }
   const v = x.createLinearGradient(0, 0, 0, H);
   v.addColorStop(0, 'rgba(255,255,255,.22)'); v.addColorStop(.3, 'rgba(255,255,255,0)'); v.addColorStop(1, 'rgba(0,0,0,.28)');
   x.fillStyle = v; x.fillRect(0, 0, W, H);
-  x.fillStyle = '#f5391b'; x.fillRect(rayon - 1.25, 0, 2.5, H);
+  x.fillStyle = '#ff8a35'; x.fillRect(rayon - 1.5, 0, 3, H);
 }
 function vitesse(v, dx = 0) {
   const avant = R.vitesse;
@@ -559,8 +576,8 @@ let fondu = null, rattrape = false;
 function lumiere(nuit) {
   const poser = () => {
     racine.classList.toggle('nuit', nuit);
-    $('meta[name=theme-color]').content = nuit ? '#07313b' : '#ffffff';
-    dessinerMolette(); grille.nuit(nuit);
+    $('meta[name=theme-color]').content = nuit ? '#0f1d3a' : '#ffffff';
+    dessinerMolette(); anneau.dessiner(); grille.nuit(nuit);
   };
   if (!document.startViewTransition || calme.matches || document.hidden) return poser();
   racine.classList.toggle('vers-jour', !nuit);
@@ -586,6 +603,7 @@ async function demarrer(refaire = null) {
   E.refaire = refaire;
   if (R.source === 'pc' && son.source !== 'pc' && !R.sonVu) { $('#d-son').showModal(); return; }
   const jeton = ++E.jeton;
+  $('#temps').textContent = '0:00';
   mode('ouvre');
   let ok = false;
   try { ok = await brancher(R.source); } catch (e) { console.error(e); annoncer('Le son n\'a pas démarré. Réessaie.'); }
@@ -652,6 +670,7 @@ async function arreter(seul) {
   oublierSecours(p.id);
   if (r.vide) { annoncer(p.source === 'pc' ? 'Je n\'ai rien entendu. Lance la voix sur ton PC pendant l\'enregistrement.' : 'Je ne t\'ai pas entendu. Vérifie ton micro dans les réglages.', { duree: 7000 }); return; }
   navigator.storage?.persist?.().catch?.(() => { });
+  if (p.source === 'micro' && !R.microOk) { R.microOk = true; noter(); }
   const neuf = { mp3: r.mp3, duree: r.duree, ondes: r.ondes, cree: Date.now(), source: p.source, bloc: p.bloc, gardee: false };
   if (refaite) {
     const avant = { ...refaite };
@@ -717,7 +736,7 @@ function source(s) {
   if (E.mode !== 'repos') return;
   if (s !== R.source) debrancher();
   R.source = s; noter();
-  $('#source').classList.toggle('pc', s === 'pc');
+  $('#source').classList.toggle('pc', s === 'pc'); racine.classList.toggle('source-pc', s === 'pc');
   $$('#source button').forEach(b => { const oui = b.dataset.source === s; b.setAttribute('aria-checked', oui); b.tabIndex = oui ? 0 : -1; });
 }
 $$('#source button').forEach(b => { b.onclick = () => { source(b.dataset.source); b.blur(); }; b.onkeydown = e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.stopPropagation(); const s = R.source === 'pc' ? 'micro' : 'pc'; source(s); $(`[data-source=${s}]`).focus(); } }; });
@@ -747,7 +766,7 @@ function vue(p) {
   q('.ecouter').onclick = e => { e.stopPropagation(); if (E.ouverte !== id) ouvrirPrise(id); jouer(moi()); e.currentTarget.blur(); };
   const viser = e => { const r = q('.onde').getBoundingClientRect(), f = borne((e.clientX - r.left) / r.width, 0, 0.999); jouer(moi(), f); };
   q('.onde').onclick = e => { if (E.ouverte === id) { e.stopPropagation(); viser(e); } };
-  champ.onfocus = () => setTimeout(() => champ.select(), 0);
+  champ.onfocus = () => toutChoisir(champ);
   champ.onkeydown = e => { if (e.key === 'Enter') { champ.blur(); } else if (e.key === 'Escape') { champ.value = moi().nom; champ.blur(); } };
   champ.onchange = () => renommer(moi(), champ.value);
   q('.garder').onclick = e => { garder(moi()); e.currentTarget.blur(); };
@@ -779,6 +798,7 @@ function listerPrises(nouvelle) {
   for (const [id, v] of vues) if (!reste.has(id)) { v.remove(); vues.delete(id); }
   siennes.forEach((p, i) => { const v = vue(p); if (liste.children[i] !== v) liste.insertBefore(v, liste.children[i] || null); majPrise(p); });
   $('#rien').hidden = !!siennes.length;
+  majPas();
   $('#compte').textContent = siennes.length || '';
   $('#compte2').textContent = siennes.length || '';
   cocher();
@@ -792,7 +812,7 @@ function ouvrirPrise(id) {
   E.ouverte = id;
   for (const x of [avant, id]) { const p = x && laPrise(x); if (p && vues.has(x)) { majPrise(p); setTimeout(() => laPrise(x) && vues.has(x) && onde(p), 320); } }
 }
-/* Le point rouge part du bouton et va se ranger dans la liste */
+/* Un point part du bouton et va se ranger dans la liste */
 function arrivee(id) {
   if (!large.matches && $('#prises').dataset.tiroir !== 'plein') tiroir('apercu');
   const v = vues.get(id);
@@ -825,7 +845,7 @@ function onde(p) {
     let v = 0;
     for (let k = Math.floor(i / n * p.ondes.length); k < Math.max(Math.floor((i + 1) / n * p.ondes.length), Math.floor(i / n * p.ondes.length) + 1); k++) v = Math.max(v, p.ondes[k] || 0);
     const h = Math.max(0.5, Math.pow(v / 100, 1.15) * (H - 4)) / 2;
-    x.strokeStyle = (i + 0.5) / n <= lu ? '#f5391b' : lu >= 0 ? 'rgba(11,74,87,.3)' : 'rgba(11,74,87,.62)';
+    x.strokeStyle = (i + 0.5) / n <= lu ? LOGO[Math.round(i / n * (LOGO.length - 1))] : lu >= 0 ? 'rgba(15,29,58,.2)' : 'rgba(45,94,216,.58)';
     x.beginPath(); x.moveTo(i * pas + 2.5, H / 2 - h); x.lineTo(i * pas + 2.5, H / 2 + h); x.stroke();
   }
 }
@@ -858,7 +878,8 @@ async function choisirDossier() {
     montrerDossier();
     return d;
   } catch (e) {
-    if (e.name !== 'AbortError') { console.warn(e); annoncer('Ce dossier est refusé par Chrome. Crée un dossier à toi et choisis-le.', { duree: 7000 }); }
+    if (e.name === 'AbortError') annoncer('Pas de dossier choisi. Quand Chrome demande, clique sur « Autoriser ».', { duree: 6000 });
+    else { console.warn(e); annoncer('Ce dossier est refusé par Chrome. Crée un dossier à toi et choisis-le.', { duree: 7000 }); }
     return null;
   }
 }
@@ -968,6 +989,7 @@ function montrerDossier() {
   $('#b-dossier').title = n ? 'Les MP3 vont dans ' + n + '. Clique pour changer.' : '';
   $('#r-dossier').textContent = n || 'Pas encore choisi';
   $('#r-dossier-b').textContent = n ? 'Changer' : 'Choisir';
+  majPas();
 }
 $('#b-dossier').onclick = $('#r-dossier-b').onclick = choisirDossier;
 
@@ -1029,17 +1051,74 @@ $('#f-logo').onchange = async e => {
   } catch (err) { console.warn(err); annoncer('Cette image ne s\'ouvre pas. Prends un PNG ou un JPG.'); }
 };
 addEventListener('focusout', () => setTimeout(() => { if (!document.activeElement?.closest?.('input,textarea')) scrollTo(0, 0); }, 60));
-let installation;
-addEventListener('beforeinstallprompt', e => { e.preventDefault(); installation = e; $('#l-installer').hidden = false; });
-addEventListener('appinstalled', () => { $('#l-installer').hidden = true; });
-$('#r-installer').onclick = async () => { await installation?.prompt(); $('#l-installer').hidden = true; };
+
+/* ============ Le premier jour : installer l'appli, choisir le dossier, essayer le micro ============ */
+let installation = null, essai = null, aFini = false;
+const enAppli = matchMedia('(display-mode: standalone)');
+const installee = () => enAppli.matches || navigator.standalone === true || !!R.installee;
+const MOTS_PAS = {
+  appli: () => IOS ? ['Mets-la sur ton écran d\'accueil', 'Dans Safari : Partager, puis « Sur l\'écran d\'accueil ».'] : ['Installe l\'appli', MOBILE ? 'Une icône sur ton téléphone.' : 'Une icône sur ton PC.'],
+  dossier: () => ['Dossier de tes MP3', 'Puis clique sur Autoriser.'],
+  micro: () => essai === 'ecoute' ? ['Parle', 'Les points en bas bougent avec ta voix.'] : essai === 'rien' ? ['Je n\'entends rien', 'Vérifie ton micro.'] : ['Essaie ton micro', 'Dis quelque chose.']
+};
+const FAITS_PAS = { appli: () => ['Appli installée', ''], dossier: () => ['Dossier choisi', E.dossier?.name || ''], micro: () => ['Micro prêt', 'Je t\'entends bien.'] };
+function majPas() {
+  const fait = { appli: installee(), dossier: !!E.dossier, micro: !!R.microOk }, tous = $$('#pas li').filter(l => !l.hidden);
+  const reste = tous.filter(l => !fait[l.dataset.pas]), vide = !prisesDuTexte().length;
+  if (!reste.length && !$('#debut').hidden && vide) aFini = true;
+  const montre = vide && (!!reste.length || aFini);
+  $('#debut').hidden = !montre;
+  racine.classList.toggle('debute', montre && !!reste.length);
+  $('#prises h2').firstChild.data = !montre ? 'Prises ' : !reste.length ? 'Tout est prêt' : IOS ? 'Pour démarrer' : ['Plus qu\'un clic', 'Encore 2 clics', 'Prêt en 3 clics'][reste.length - 1];
+  for (const l of tous) {
+    const p = l.dataset.pas, b = l.querySelector('button'), [gros, petit] = (fait[p] ? FAITS_PAS : MOTS_PAS)[p]();
+    l.classList.toggle('fait', fait[p]);
+    l.querySelector('b').textContent = gros; l.querySelector('small').textContent = petit;
+    l.querySelector('use').setAttribute('href', fait[p] ? '#i-ok' : { appli: MOBILE ? '#i-tel' : '#i-installer', dossier: '#i-dossier', micro: '#i-micro' }[p]);
+    b.className = l === reste[0] ? 'relief' : 'outil';
+    b.hidden = fait[p] || (p === 'appli' && IOS) || (p === 'micro' && essai === 'ecoute');
+    if (p === 'micro') b.textContent = essai === 'rien' ? 'Réglages' : 'Essayer';
+  }
+  $('#mot-rien').innerHTML = !montre ? 'Tes prises arrivent ici.<br>Écoute, refais, garde.' : reste.length ? 'Ensuite, tes prises arrivent ici.' : (MOBILE ? 'Appuie sur le gros bouton et lis.' : 'Appuie sur Espace et lis.') + '<br>Ta prise arrive ici.';
+}
+async function installer() {
+  if (!installation) return annoncer(MOBILE ? 'Ouvre le menu de Chrome, puis « Ajouter à l\'écran d\'accueil ».' : 'Clique sur « Installer », en haut à droite dans la barre d\'adresse de Chrome.', { duree: 9000 });
+  const demande = installation;
+  installation = null;
+  try { await demande.prompt(); } catch (e) { console.warn(e); }
+}
+async function essayerMicro() {
+  if (E.mode !== 'repos' || essai === 'ecoute') return;
+  if (essai === 'rien') { essai = null; majPas(); $('#b-reglages').click(); return; }
+  source('micro');
+  essai = 'ecoute'; majPas();
+  if (!await brancher('micro')) { essai = null; majPas(); return; }
+  const de = performance.now();
+  let voix = 0;
+  const veille = setInterval(() => {
+    if (E.mode === 'repos' && son.source === 'micro') {
+      if (son.horloge - son.derniereVoix < 0.15) voix++;
+      if (voix < 9 && performance.now() - de < 9000) return;
+      if (voix >= 9) { R.microOk = true; noter(); setTimeout(() => { if (E.mode === 'repos' && !$('dialog[open]')) debrancher(); }, 1600); }
+      else debrancher();
+      essai = voix >= 9 ? null : 'rien';
+    } else essai = null;
+    clearInterval(veille); majPas();
+  }, 80);
+}
+$('[data-pas=appli] button').onclick = $('#r-installer').onclick = installer;
+$('[data-pas=dossier] button').onclick = choisirDossier;
+$('[data-pas=micro] button').onclick = essayerMicro;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installation = e; if (R.installee) { R.installee = false; noter(); } $('#l-installer').hidden = false; majPas(); });
+addEventListener('appinstalled', () => { installation = null; R.installee = true; noter(); $('#l-installer').hidden = true; navigator.storage?.persist?.().catch?.(() => { }); majPas(); });
+enAppli.addEventListener?.('change', majPas);
 $$('dialog').forEach(d => d.addEventListener('close', () => document.activeElement?.blur?.()));
 $$('dialog').forEach(d => d.addEventListener('click', e => { if (e.target !== d) return; const r = d.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); }));
 
 /* ============ La grille : ta voix part du bouton et traverse les trous ============ */
 const grille = (() => {
   const c = $('#grille'), x = c.getContext('2d');
-  let W = 0, H = 0, d = 1, cx = 0, cy = 0, r0 = 0, anneaux = [], g = 2.6, noir = 0, but = 0, fonds = [];
+  let W = 0, H = 0, d = 1, cx = 0, cy = 0, r0 = 0, anneaux = [], g = 2.6, noir = 0, but = 0, fonds = [], roues = [], halo = null, loin0 = 0;
   function mesurer() {
     const r = c.getBoundingClientRect(), b = bouton.getBoundingClientRect();
     if (!r.width) return;
@@ -1060,7 +1139,8 @@ const grille = (() => {
       }
       if (pts.length) anneaux.push({ R, pts });
     }
-    fonds = [false, true].map(fondDe);
+    fonds = [false, true].map(fondDe); roues = [false, true].map(n => roue(x, cx, cy, n)); halo = haloDe();
+    anneau.mesurer();
     peindre();
   }
   /* Les trous eux-mêmes, dessinés une seule fois pour le jour et pour la nuit */
@@ -1068,8 +1148,17 @@ const grille = (() => {
     const o = document.createElement('canvas'), y = o.getContext('2d');
     o.width = c.width; o.height = c.height; y.scale(d, d);
     const tous = (r, dy, coul) => { y.fillStyle = coul; y.beginPath(); for (const { pts } of anneaux) for (let i = 0; i < pts.length; i += 2) { y.moveTo(pts[i] + r, pts[i + 1] + dy); y.arc(pts[i], pts[i + 1] + dy, r, 0, 7); } y.fill(); };
-    if (nuit) { tous(g, 0.9, 'rgba(255,255,255,.1)'); tous(g, 0, '#03191f'); }
-    else { tous(g, 1, '#fff'); tous(g, 0, 'rgba(6,38,45,.25)'); tous(g * 0.8, 0.5, 'rgba(6,38,45,.17)'); }
+    if (nuit) { tous(g, 0.9, 'rgba(255,255,255,.12)'); tous(g, 0, '#060d1f'); }
+    else { tous(g, 1, '#fff'); tous(g, 0, 'rgba(15,29,58,.23)'); tous(g * 0.8, 0.5, 'rgba(15,29,58,.15)'); }
+    return o;
+  }
+  /* La lueur aux 4 couleurs autour du bouton, préparée une seule fois */
+  function haloDe() {
+    const R = loin0 = r0 * 2.5, o = document.createElement('canvas'), y = o.getContext('2d'), a = y.createRadialGradient(R / 2, R / 2, r0 * 0.4, R / 2, R / 2, R / 2);
+    o.width = o.height = R;
+    y.fillStyle = roue(y, R / 2, R / 2, true); y.fillRect(0, 0, R, R);
+    for (const [q, v] of [[0, 1], [0.12, 0.8], [0.3, 0.42], [0.55, 0.15], [0.8, 0.035], [1, 0]]) a.addColorStop(q, `rgba(0,0,0,${v})`);
+    y.globalCompositeOperation = 'destination-in'; y.fillStyle = a; y.fillRect(0, 0, R, R);
     return o;
   }
   const niveauA = age => { const q = age / 0.0213, i = Math.floor(q), f = q - i, lire = k => k < son.hn && k < 250 ? son.histo[(son.hn - 1 - k) & 255] : 0; return lire(i) * (1 - f) + lire(i + 1) * f; };
@@ -1082,29 +1171,72 @@ const grille = (() => {
     let max = 0;
     const vif = E.mode === 'enregistre';
     if (noir > 0.02) {
-      const v = vif ? niveauA(0) : 0, a = x.createRadialGradient(cx, cy, r0 * 0.8, cx, cy, r0 * 1.95);
-      a.addColorStop(0, `rgba(255,70,34,${noir * (0.16 + 0.5 * v)})`); a.addColorStop(0.45, `rgba(255,70,34,${noir * (0.05 + 0.16 * v)})`); a.addColorStop(1, 'rgba(255,70,34,0)');
-      x.fillStyle = a; x.fillRect(0, 0, W, H);
+      x.globalAlpha = noir * (0.34 + 0.6 * (vif ? niveauA(0) : 0));
+      x.drawImage(halo, cx - loin0, cy - loin0, loin0 * 2, loin0 * 2);
+      x.globalAlpha = 1;
     }
-    if (son.source || max) for (const { R, pts } of anneaux) {
+    if (son.source) for (const { R, pts } of anneaux) {
       const l = R - r0;
       let v = niveauA(l / 1050) * Math.exp(-l / Math.max(330, W * 0.42));
       if (vif) v = Math.max(v, (0.2 + 0.1 * Math.sin(t / 420)) * Math.exp(-l / 26));
-      else v *= 0.8;
+      else v *= 0.85;
       if (v < 0.025) continue;
       max = Math.max(max, v);
-      const k = Math.min(1, v * (1.5 + noir)), r = g * (0.78 + 0.8 * v), e = noir * Math.min(1, v * 1.35);
-      x.fillStyle = `rgba(255,${Math.round(62 + 26 * noir + 130 * e * e)},${Math.round(32 + 22 * noir + 130 * e * e)},${k})`;
+      const r = g * (0.78 + 0.8 * v), e = noir * v;
       x.beginPath();
       for (let i = 0; i < pts.length; i += 2) { x.moveTo(pts[i] + r, pts[i + 1]); x.arc(pts[i], pts[i + 1], r, 0, 7); }
-      x.fill();
+      x.globalAlpha = Math.min(1, v * (1.6 + noir)); x.fillStyle = roues[noir > 0.5 ? 1 : 0]; x.fill();
+      if (e > 0.3) { x.globalAlpha = Math.min(0.6, (e - 0.3) * 1.1); x.fillStyle = '#fff'; x.fill(); }
     }
+    x.globalAlpha = 1;
     return max;
   }
   return {
     mesurer, nuit(n) { but = n ? 1 : 0; if (document.startViewTransition || calme.matches) noir = but; reveiller(); },
     battre(t, dt) { if (noir !== but) noir = Math.abs(but - noir) < 0.01 ? but : noir + (but - noir) * (1 - Math.exp(-dt / 0.12)); const m = peindre(t); return noir !== but || m > 0.02 || E.mode === 'enregistre' || !!son.source; }
   };
+})();
+
+/* ============ L'anneau du logo : il se remplit pendant que tu lis, plein = texte fini ============ */
+const anneau = (() => {
+  const c = $('#anneau'), x = c.getContext('2d'), TROU = 0.15, DE = Math.PI / 2 + TROU, LONG = Math.PI * 2 - TROU * 2;
+  let T = 0, d = 1, m = 0, R = 0, ep = 0, roues = [], vu = 1, angle = 0, trace = '';
+  function mesurer() {
+    const w = c.clientWidth, b = bouton.clientWidth;
+    if (!w || !b) return;
+    d = Math.min(2, devicePixelRatio || 1); T = w; m = T / 2;
+    c.width = c.height = Math.round(T * d);
+    const puits = parseFloat(getComputedStyle(bouton).getPropertyValue('--puits')) || 13;
+    ep = puits * 0.5; R = b / 2 - puits * 0.52;
+    roues = [false, true].map(n => roue(x, m, m, n));
+    trace = ''; dessiner();
+  }
+  const arc = (a, b, l, coul, dy = 0, op = 1) => { x.globalAlpha = op; x.lineWidth = l; x.strokeStyle = coul; x.beginPath(); x.arc(m, m + dy, R, a, b); x.stroke(); };
+  function dessiner() {
+    if (!T) return;
+    const nuit = racine.classList.contains('nuit'), traite = E.mode === 'traite', n = nuit && E.mode === 'enregistre' ? son.niveau : 0;
+    const cle = [nuit, traite, vu.toFixed(3), angle.toFixed(2), n.toFixed(2)].join();
+    if (cle === trace) return;
+    trace = cle;
+    x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, T, T); x.lineCap = 'round';
+    arc(DE, DE + LONG, ep + 1.6, nuit ? '#050b1a' : '#b9c3d8', nuit ? 0 : -0.4);
+    if (traite) { x.translate(m, m); x.rotate(angle); x.translate(-m, -m); }
+    const f = traite ? 0.4 : vu, a = DE + LONG * f, coul = roues[nuit ? 1 : 0];
+    if (f < 0.004) return;
+    if (nuit) { arc(DE, a, ep * 3.6, coul, 0, 0.1 + 0.16 * n); arc(DE, a, ep * 2.1, coul, 0, 0.18 + 0.22 * n); }
+    else arc(DE, a, ep, 'rgba(8,16,44,.4)', 1.2);
+    arc(DE, a, ep, coul);
+    arc(DE + 0.03, Math.max(DE + 0.03, a - 0.03), ep * 0.26, '#fff', -ep * 0.16, 0.5);        // le reflet, toujours vers le haut
+    if (nuit && !traite && f < 0.996) { x.globalAlpha = 1; x.fillStyle = '#fff'; x.beginPath(); x.arc(m + Math.cos(a) * R, m + Math.sin(a) * R, ep * 0.42, 0, 7); x.fill(); }
+    x.globalAlpha = 1;
+  }
+  return { mesurer, dessiner, battre(t, dt) {
+    const lit = E.mode === 'enregistre' && P.fin > P.debut, but = lit ? borne((P.u - P.debut) / (P.fin - P.debut), 0, 1) : 1;
+    vu = calme.matches || Math.abs(but - vu) < 0.0015 ? but : vu + (but - vu) * (1 - Math.exp(-dt / (lit ? 0.12 : 0.2)));
+    if (E.mode === 'traite') angle += dt * 7.5; else angle = 0;
+    dessiner();
+    return vu !== but || E.mode === 'traite' || E.mode === 'enregistre';
+  } };
 })();
 
 /* ============ Le cœur : ne tourne que quand quelque chose bouge ============ */
@@ -1115,6 +1247,7 @@ function battement(t) {
   avant = t;
   let encore = defiler(dt);
   encore = grille.battre(t, dt) || encore;
+  encore = anneau.battre(t, dt) || encore;
   if (E.enCours) { afficherTemps(); encore = true; }
   if (joue && !lecteur.paused) { const p = laPrise(joue); if (p) onde(p); encore = true; }
   if (encore) requestAnimationFrame(battement); else tourne = false;
@@ -1122,11 +1255,26 @@ function battement(t) {
 let attenteTaille;
 new ResizeObserver(() => { cancelAnimationFrame(attenteTaille); attenteTaille = requestAnimationFrame(() => { mesurer(); grille.mesurer(); dessinerMolette(); prisesDuTexte().forEach(onde); if (E.mode === 'enregistre') poser(hauteur(P.u)); }); }).observe($('#lecture'));
 
+/* Un lien peut arriver avec un texte dedans : page#texte=nom%0Atexte (rien ne part sur internet) */
+function recevoirLien(h) {
+  const lien = h.match(/^#texte=(.+)/);
+  if (lien) try {
+    const [titre, ...lignes] = decodeURIComponent(lien[1]).split('\n'), corps = lignes.join('\n').trim();
+    history.replaceState(null, '', location.pathname);
+    const deja = E.textes.find(t => t.titre === titre && t.corps === corps);
+    if (deja) ouvrirTexte(deja.id);
+    else if (corps) { const t = nouveauTexte(corps); t.titre = titre; t.auto = false; t.base = propre(titre); $('#titre').value = titre; sauverTexte(); }
+  } catch (e) { console.warn(e); }
+}
+
 /* ============ Départ ============ */
 (async () => {
   racine.dataset.mode = 'repos';
   racine.classList.toggle('sans-pc', !SON_PC);
   if (MOBILE || !DOSSIER) $('#l-dossier').hidden = true;
+  $('[data-pas=dossier]').hidden = !auDossier();
+  $('[data-pas=appli]').hidden = !INSTALLABLE && !IOS;
+  if (enAppli.matches && !R.installee) { R.installee = true; noter(); }
   $('#l-bruit').hidden = !navigator.mediaDevices?.getSupportedConstraints?.().noiseSuppression;
   $('#r-attend').checked = R.attend; $('#r-bruit').checked = R.bruit;
   source(R.source);
@@ -1136,6 +1284,7 @@ new ResizeObserver(() => { cancelAnimationFrame(attenteTaille); attenteTaille = 
     const [logo, dossier] = await Promise.all([base.lire('reglages', 'logo'), base.lire('reglages', 'dossier')]);
     montrerLogo(logo || null); E.dossier = dossier || null;
   } catch (e) { console.error(e); montrerLogo(null); annoncer('Ton navigateur empêche la sauvegarde. Tes prises seront perdues à la fermeture.', { duree: 9000 }); }
+  for (const t of E.textes) if (t.corps.startsWith('Appuie sur le bouton rouge et lis')) { t.corps = EXEMPLE; garderEnMemoire('textes', t); }   // l'exemple d'avant le changement de couleurs
   if (!E.textes.length) { const t = { id: uid(), titre: 'essai', base: 'essai', auto: false, corps: EXEMPLE, cree: Date.now(), maj: Date.now() }; E.textes.push(t); garderEnMemoire('textes', t); }
   if (!texte()) R.texte = [...E.textes].sort((a, b) => b.maj - a.maj)[0].id;
   montrerDossier();
@@ -1143,15 +1292,8 @@ new ResizeObserver(() => { cancelAnimationFrame(attenteTaille); attenteTaille = 
   ouvrirTexte(R.texte);
   vitesse(R.vitesse); grille.mesurer();
   racine.classList.add('pret');
-  /* Un lien peut arriver avec un texte dedans : page#texte=nom%0Atexte (rien ne part sur internet) */
-  const lien = location.hash.match(/^#texte=(.+)/);
-  if (lien) try {
-    const [titre, ...lignes] = decodeURIComponent(lien[1]).split('\n'), corps = lignes.join('\n').trim();
-    history.replaceState(null, '', location.pathname);
-    const deja = E.textes.find(t => t.titre === titre && t.corps === corps);
-    if (deja) ouvrirTexte(deja.id);
-    else if (corps) { const t = nouveauTexte(corps); t.titre = titre; t.auto = false; t.base = propre(titre); $('#titre').value = titre; sauverTexte(); }
-  } catch (e) { console.warn(e); }
+  recevoirLien(location.hash);
+  window.launchQueue?.setConsumer(l => { if (l.targetURL && E.mode === 'repos') recevoirLien(new URL(l.targetURL).hash); });   // lien ouvert alors que l'appli tourne déjà
   /* Prise coupée par une fermeture : on la récupère */
   const lots = new Map();
   for (const s of secours) (lots.get(s.prise) || lots.set(s.prise, []).get(s.prise)).push(s);

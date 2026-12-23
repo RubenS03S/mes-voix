@@ -35,6 +35,8 @@
 <symbol id="i-fermer" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
 <symbol id="i-envoyer" viewBox="0 0 24 24"><path d="M12 15V4.2M8 7.8l4-4 4 4M6 11.5H5v8.3h14v-8.3h-1" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-coller" viewBox="0 0 24 24"><rect x="5.5" y="5.2" width="13" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M9 5.4V3.6h6v1.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M12 9.6v6M9.6 13.2l2.4 2.4 2.4-2.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-installer" viewBox="0 0 24 24"><rect x="3" y="4.6" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M8.5 20h7M12 7.4v5.6M9.5 10.7l2.5 2.5 2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-tel" viewBox="0 0 24 24"><rect x="6.3" y="3" width="11.4" height="18" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M12 8v6M9.4 11.6L12 14.2l2.6-2.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-pile" viewBox="0 0 24 24"><path d="M4 7.5h16M4 12h16M4 16.5h10" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/></symbol>
 </defs></svg>
 
@@ -65,7 +67,16 @@
       <button id="b-tiroir" type="button" class="outil fin" aria-label="Fermer la liste"><svg><use href="#i-fermer"/></svg></button>
     </div>
     <ol id="liste"></ol>
-    <p id="rien">Tes prises arrivent ici.<br>Écoute, refais, garde.</p>
+    <div id="rien">
+      <div id="debut" hidden>
+        <ol id="pas">
+          <li data-pas="appli"><i class="pastille" aria-hidden="true"><svg><use href="#i-installer"/></svg></i><span><b></b><small></small></span><button type="button">Installer</button></li>
+          <li data-pas="dossier"><i class="pastille" aria-hidden="true"><svg><use href="#i-dossier"/></svg></i><span><b></b><small></small></span><button type="button">Choisir</button></li>
+          <li data-pas="micro"><i class="pastille" aria-hidden="true"><svg><use href="#i-micro"/></svg></i><span aria-live="polite"><b></b><small></small></span><button type="button">Essayer</button></li>
+        </ol>
+      </div>
+      <p id="mot-rien"></p>
+    </div>
   </aside>
 </main>
 
@@ -83,7 +94,7 @@
     <button id="b-annuler" type="button">Annuler<span> la prise</span></button>
   </div>
   <div id="centre">
-    <button id="bouton" type="button" aria-label="Enregistrer"><i></i></button>
+    <button id="bouton" type="button" aria-label="Enregistrer"><canvas id="anneau" aria-hidden="true"></canvas><svg class="g-micro" aria-hidden="true"><use href="#i-micro"/></svg><svg class="g-pc" aria-hidden="true"><use href="#i-pc"/></svg><i></i></button>
     <p id="etat"><span id="etat-texte">Enregistrer</span><kbd>Espace</kbd></p>
   </div>
   <div id="cote-vitesse" class="plage">

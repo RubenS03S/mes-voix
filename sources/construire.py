@@ -6,10 +6,11 @@ lire=lambda f:open(S+f,encoding='utf-8').read()
 b64=lambda f:base64.b64encode(open(S+f,'rb').read()).decode()
 h=lire('gabarit.html')
 atelier="const LAME='"+b64('lame.wasm')+"';\n"+lire('lame.js')+'\n'+lire('atelier.js')
-for cle,v in (('/*STYLE*/',lire('style.css').replace('/*LEXEND*/',b64('lexend.woff2'))),('/*CAPTEUR*/',lire('capteur.js')),('/*ATELIER*/',atelier),('/*APPLI*/',lire('app.js').replace("\\'",'’'))):
+for cle,v in (('/*STYLE*/',lire('style.css').replace('/*POLICE*/',b64('dmsans.woff2'))),('/*CAPTEUR*/',lire('capteur.js')),('/*ATELIER*/',atelier),('/*APPLI*/',lire('app.js').replace("\\'",'’'))):
     assert h.count(cle)==1 and '</script' not in v.lower(),cle; h=h.replace(cle,v)
 open(D+'index.html','w',encoding='utf-8').write(h)
-json.dump({"name":"Mes voix","short_name":"Mes voix","description":"Enregistreur de voix avec texte qui défile","lang":"fr","id":"./","start_url":"./","scope":"./","display":"standalone","background_color":"#ffffff","theme_color":"#ffffff",
+json.dump({"name":"Mes voix","short_name":"Mes voix","description":"Enregistreur de voix avec texte qui défile","lang":"fr","id":"./","start_url":"./","scope":"./","display":"standalone","launch_handler":{"client_mode":["focus-existing","auto"]},"background_color":"#ffffff","theme_color":"#ffffff",
+ "screenshots":[{"src":"icones/apercu-1.jpg","sizes":"1280x800","type":"image/jpeg","form_factor":"wide","label":"Ton texte en grand, tes prises à côté"},{"src":"icones/apercu-2.jpg","sizes":"1280x800","type":"image/jpeg","form_factor":"wide","label":"Le texte défile avec ta voix"}],
  "icons":[{"src":"icones/icone-192.png","sizes":"192x192","type":"image/png"},{"src":"icones/icone-512.png","sizes":"512x512","type":"image/png"},{"src":"icones/icone-masque-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]},open(D+'manifest.webmanifest','w',encoding='utf-8'),ensure_ascii=False,indent=1)
 import hashlib
 v=hashlib.sha1(h.encode()).hexdigest()[:10]

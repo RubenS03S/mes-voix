@@ -7,8 +7,30 @@
  "start_url": "./",
  "scope": "./",
  "display": "standalone",
+ "launch_handler": {
+  "client_mode": [
+   "focus-existing",
+   "auto"
+  ]
+ },
  "background_color": "#ffffff",
  "theme_color": "#ffffff",
+ "screenshots": [
+  {
+   "src": "icones/apercu-1.jpg",
+   "sizes": "1280x800",
+   "type": "image/jpeg",
+   "form_factor": "wide",
+   "label": "Ton texte en grand, tes prises à côté"
+  },
+  {
+   "src": "icones/apercu-2.jpg",
+   "sizes": "1280x800",
+   "type": "image/jpeg",
+   "form_factor": "wide",
+   "label": "Le texte défile avec ta voix"
+  }
+ ],
  "icons": [
   {
    "src": "icones/icone-192.png",
