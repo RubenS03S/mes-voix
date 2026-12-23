@@ -3,7 +3,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const borne = (v, a, b) => Math.min(b, Math.max(a, v));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const racine = document.documentElement;
-const calme = matchMedia('(prefers-reduced-motion:reduce)'), large = matchMedia('(min-width:980px)');
+const calme = matchMedia('(prefers-reduced-motion:reduce)'), large = matchMedia('(min-width:980px),(min-width:860px) and (min-height:521px)');
 const MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 2 && /Mac/.test(navigator.userAgent));
 const SON_PC = !MOBILE && !!navigator.mediaDevices?.getDisplayMedia;   // le son du PC n'existe que sur ordinateur
 const DOSSIER = 'showDirectoryPicker' in window;                       // Chrome sait écrire dans un dossier
@@ -1125,8 +1125,8 @@ const grille = (() => {
     W = r.width; H = r.height; d = Math.min(2, devicePixelRatio || 1);
     c.width = Math.round(W * d); c.height = Math.round(H * d);
     cx = b.left + b.width / 2 - r.left; cy = b.top + b.height / 2 - r.top;
-    const pas = W < 980 ? 12.5 : 15;
-    g = W < 980 ? 2.1 : 2.6; r0 = b.width / 2 + pas * 0.95;
+    const pas = large.matches ? 15 : 12.5;
+    g = large.matches ? 2.6 : 2.1; r0 = b.width / 2 + pas * 0.95;
     const zones = $$('.plage,#etat').map(z => z.getBoundingClientRect()).filter(z => z.width).map(z => ({ x: z.left - r.left - 15, y: z.top - r.top - 11, w: z.width + 30, h: z.height + 22, q: 20 }));
     const dedans = (px, py) => zones.some(z => { const dx = Math.max(z.x + z.q - px, px - (z.x + z.w - z.q), 0), dy = Math.max(z.y + z.q - py, py - (z.y + z.h - z.q), 0); return px > z.x && px < z.x + z.w && py > z.y && py < z.y + z.h && Math.hypot(dx, dy) < z.q; });
     anneaux = [];
@@ -1268,6 +1268,17 @@ function recevoirLien(h) {
   } catch (e) { console.warn(e); }
 }
 
+/* Une seule fenêtre à la fois : la dernière ouverte prend la place, sauf si l'autre est en train d'enregistrer */
+const ici = uid(), fil = enAppli.matches && 'BroadcastChannel' in window ? new BroadcastChannel('mes-voix') : null;
+if (fil) fil.onmessage = async ({ data: d }) => {
+  if (d.occupe === ici) annoncer('Mes voix enregistre déjà dans une autre fenêtre.', { duree: 8000 });
+  if (!d.ouvre) return;
+  if (E.mode !== 'repos') return fil.postMessage({ occupe: d.ouvre });
+  clearTimeout(attenteTexte);
+  if (texte()) await base.mettre('textes', texte()).catch(() => { });
+  window.close();
+};
+
 /* ============ Départ ============ */
 (async () => {
   racine.dataset.mode = 'repos';
@@ -1279,6 +1290,7 @@ function recevoirLien(h) {
   $('#l-bruit').hidden = !navigator.mediaDevices?.getSupportedConstraints?.().noiseSuppression;
   $('#r-attend').checked = R.attend; $('#r-bruit').checked = R.bruit;
   source(R.source);
+  if (fil) { fil.postMessage({ ouvre: ici }); await new Promise(r => setTimeout(r, 120)); }   // l'autre fenêtre range son texte avant qu'on lise
   let secours = [];
   try {
     [E.textes, E.prises, secours] = await Promise.all([base.tout('textes'), base.tout('prises'), base.tout('secours')]);

@@ -248,7 +248,7 @@ meter::-moz-meter-bar{background:var(--orange)}
 #liste-textes small{font-size:13.5px;color:var(--encre2)}
 
 /* --- téléphone et petites fenêtres --- */
-@media(max-width:979px){
+@media(max-width:859px),(max-width:979px) and (max-height:520px){
   :root{--marge:36px}
   main{grid-template-columns:minmax(0,1fr)}
   #haut{gap:8px;padding:max(8px,env(safe-area-inset-top)) 12px 6px 14px}
@@ -294,7 +294,7 @@ meter::-moz-meter-bar{background:var(--orange)}
   .actes .outil{padding:0 8px}
 }
 /* petit écran de PC portable : on rend de la place au texte */
-@media(min-width:980px) and (max-height:800px){
+@media(min-width:980px) and (max-height:800px),(min-width:860px) and (min-height:521px) and (max-height:800px){
   #pupitre{min-height:188px;padding-top:12px;padding-bottom:9px}
   #bouton{--d:104px;--puits:13px}
   #centre{gap:6px}
