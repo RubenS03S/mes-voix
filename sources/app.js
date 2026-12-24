@@ -944,7 +944,7 @@ async function pauser() {
   if (E.enCours !== p) return;
   const rien = !dit && p.pile.length > 0;
   if (rien) defaire(true);                                 // il n'a rien dit : tout redevient comme avant
-  if (p.son.length) {
+  if (p.son.length || rien) {
     enPause(rien ? M.choix : p.neuf && couvrir(p, ...p.neuf), !rien && redit);
     if (rien) annoncer(redit ? 'Je n\'ai rien entendu. J\'ai remis ta phrase d\'avant.' : 'Je n\'ai rien entendu de nouveau.');
     return;
