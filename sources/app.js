@@ -72,7 +72,7 @@ const texte = () => E.textes.find(t => t.id === R.texte);
 const laPrise = id => E.prises.find(p => p.id === id);
 const prisesDuTexte = () => E.prises.filter(p => p.texte === R.texte).sort((a, b) => b.cree - a.cree);
 
-const EXEMPLE = 'Appuie sur le gros bouton bleu et lis ce texte à voix haute.\n\nJe défile quand tu parles, je t\'attends quand tu t\'arrêtes.\n\nTouche une ligne pour n\'enregistrer qu\'elle.\n\nAppuie encore pour faire une pause, reculer ou couper. Quand tu as fini, appuie sur Terminer.';
+const EXEMPLE = 'Appuie sur le gros bouton bleu et lis ce texte à voix haute.\n\nJe défile quand tu parles, je t\'attends quand tu t\'arrêtes.\n\nTouche une ligne pour n\'enregistrer qu\'elle.\n\nAppuie encore pour faire une pause. Là, touche une phrase pour la refaire, ou continue. Quand tu as fini, appuie sur Terminer.';
 
 /* ============ Noms ============ */
 const propre = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/œ/gi, 'oe').replace(/æ/gi, 'ae').replace(/['’]/g, '-').replace(/[^\w\s.-]/g, '').trim().replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 70).replace(/^(con|prn|aux|nul|com\d|lpt\d)$/i, '$1-voix');
@@ -102,7 +102,7 @@ function annoncer(mot, { action, faire, duree = 4200 } = {}) {
 
 /* ============ Le texte qui défile ============ */
 const rideau = $('#rideau'), feuille = $('#feuille'), saisie = $('#saisie');
-const P = { mots: [], blocs: [], lignes: [], cumul: [0], u: 0, debut: 0, fin: 0, y: 0, vers: null, porte: 0, lus: 0, main: false, doigt: false, finMain: 0, h: 60 };
+const P = { mots: [], blocs: [], lignes: [], cumul: [0], u: 0, debut: 0, fin: 0, y: 0, vers: null, porte: 0, lus: 0, decal: 0, place: 0, main: false, doigt: false, finMain: 0, h: 60 };
 
 function assembler(l) {               // « mot ? » reste sur la même ligne que son mot
   const r = [];
@@ -116,6 +116,9 @@ function assembler(l) {               // « mot ? » reste sur la même ligne qu
   return r;
 }
 const poids = m => ((m.match(/[\p{L}]/gu)?.length ?? 0) + (m.match(/\d/g)?.length ?? 0) * 3 + 2) / 6.5 + (/[.!?…]["»)\u00a0]*$/.test(m) ? 0.9 : /[,;:]$/.test(m) ? 0.35 : 0);
+
+/* Combien de temps prend un mot, en secondes. Un sigle s'épelle, un chiffre est plus long qu'il en a l'air. */
+const duree = m => ((/^\P{L}*\p{Lu}{2,5}\P{L}*$/u.test(m) ? 2.3 : 1) * (m.match(/\p{L}/gu)?.length ?? 0) + (m.match(/\d/g)?.length ?? 0) * 3 + 1.2) * 0.0605;
 
 function composer() {
   const t = texte();
@@ -131,13 +134,17 @@ function composer() {
       const s = document.createElement('span');
       s.textContent = m.replace(/'/g, '’');
       p.append(s, i < mots.length - 1 ? ' ' : '');
-      P.mots.push({ s, p: poids(m) + (i === mots.length - 1 ? 0.6 : 0) });
+      P.mots.push({ s, p: poids(m) + (i === mots.length - 1 ? 0.6 : 0), d: duree(m), fin: i === mots.length - 1 || /[.!?…]["»)\u00a0]*$/.test(m) ? 2 : /[,;:]["»)\u00a0]*$/.test(m) ? 1 : 0 });
     });
     P.blocs.push({ p, texte: l.trim(), de, a: P.mots.length });
-    p.onclick = () => {
-      const i = P.blocs.findIndex(b => b.p === p);
+    p.onclick = e => {
+      const i = P.blocs.findIndex(b => b.p === p), z = P.blocs[i];
       if (E.mode === 'repos') choisirBloc(i);
-      else if (E.mode === 'pause' && !P.blocs[i].p.querySelector('.hors')) { P.u = P.cumul[P.blocs[i].de]; marquer(); P.y = rideau.scrollTop; P.vers = hauteur(P.u); reveiller(); }      // il reprend la lecture à cette ligne
+      else if (E.mode === 'pause' && (E.bloc < 0 || E.bloc === i)) {
+        let mot = z.de, pres = Infinity;
+        for (let k = z.de; k < z.a; k++) { const r = P.mots[k].s.getBoundingClientRect(), d = Math.max(r.left - e.clientX, e.clientX - r.right, 0) + 4 * Math.max(r.top - e.clientY, e.clientY - r.bottom, 0); if (d < pres) { pres = d; mot = k; } }
+        toucherMot(mot);
+      }
     };
     feuille.append(p);
   }
@@ -181,7 +188,8 @@ function avancement(y) {
 function plage() {
   const b = P.blocs[E.bloc], de = b ? b.de : 0, a = b ? b.a : P.mots.length;
   P.debut = P.cumul[de]; P.fin = P.cumul[a]; P.u = P.debut;
-  P.mots.forEach((m, i) => { m.s.classList.toggle('hors', i < de || i >= a); m.s.classList.remove('lu'); });
+  P.stop = null; feuille.classList.remove('vise', 'redit');
+  P.mots.forEach((m, i) => { m.s.classList.toggle('hors', i < de || i >= a); m.s.classList.remove('lu', 'vise'); });
   P.lus = de;
   $('#b-tout').hidden = !b;
   prevoir();
@@ -211,13 +219,13 @@ function defiler(dt) {                 // renvoie vrai tant que ça bouge
   if (P.main) {
     if (!P.doigt && performance.now() > P.finMain) P.main = false;
     P.y = rideau.scrollTop;
-    if ((E.mode === 'enregistre' || E.mode === 'pause') && P.lignes.length) { P.u = borne(avancement(P.y), P.debut, P.fin); marquer(); }
+    if ((E.mode === 'enregistre' || (E.mode === 'pause' && !M.choix)) && P.lignes.length) { P.u = borne(avancement(P.y + P.decal), P.debut, P.fin); marquer(); }
     return true;
   }
   if (E.mode === 'enregistre') {
     const va = !R.attend || (E.enCours?.entendu && son.horloge - son.derniereVoix < 0.9) ? 1 : 0;
     P.porte += (va - P.porte) * (1 - Math.exp(-dt / (va ? 0.1 : 0.22)));
-    P.u = Math.min(P.fin, P.u + R.vitesse / 60 * dt * P.porte);
+    P.u = Math.min(P.stop ?? P.fin, P.u + R.vitesse / 60 * dt * P.porte);
     marquer();
     poser(P.y + (hauteur(P.u) - P.y) * (1 - Math.exp(-dt / 0.24)));
     return true;
@@ -475,7 +483,7 @@ async function brancher(source) {
     son.entree.connect(son.noeud).connect(son.ctx.destination);
     if (son.ctx.state !== 'running') await son.ctx.resume();
   }
-  piste.onended = () => { if (son.piste !== piste) return; if (E.mode === 'enregistre') arreter(true); debrancher(); };
+  piste.onended = () => { if (son.piste !== piste) return; if (E.mode === 'enregistre') E.enCours.suite ? pauser() : arreter(true); debrancher(); };
   const parti = await Promise.race([premier, new Promise(r => setTimeout(r, 4000, false))]);
   if (essai !== son.essai) return false;
   if (!parti) {
@@ -563,10 +571,11 @@ function recevoir(b) {
   p.fs = son.fs;                       // la vraie cadence n'est connue qu'au premier son reçu
   p.temps += dt; p.recu += b.length;
   p.trace.push([p.recu / son.fs, P.u]);
+  if (p.suite) M.vif.push(son.niveau);
   if (!p.entendu && son.horloge - son.derniereVoix < 0.1) { p.entendu = true; p.voix = p.temps; }
   if (p.lot.length >= 48) secourir(p);
-  if (p.entendu && p.source === 'pc' && son.horloge - son.derniereVoix > 3) arreter(true);
-  else if (p.temps > (p.entendu ? 1200 : p.source === 'pc' ? 180 : 60)) { if (p.son.length) pauser(); else arreter(true); }
+  if (p.entendu && p.source === 'pc' && son.horloge - son.derniereVoix > 3) p.suite ? pauser() : arreter(true);
+  else if (p.temps > (p.entendu ? 1200 : p.source === 'pc' ? 180 : 60)) { if (p.son.length || p.suite) pauser(); else arreter(true); }
   if (document.hidden) afficherTemps(); else reveiller();
 }
 
@@ -575,13 +584,17 @@ const bouton = $('#bouton');
 function mode(m) {
   E.mode = m;
   racine.dataset.mode = m;
-  const e = $('#etat'), mots = { repos: 'Enregistrer', ouvre: R.source === 'pc' ? 'Choisis ton écran' : 'J\'ouvre le micro', enregistre: 'Pause', pause: 'Continuer', traite: 'Je prépare le MP3' };
+  const e = $('#etat'), redit = !!E.enCours?.suite, mots = { repos: 'Enregistrer', ouvre: R.source === 'pc' ? 'Choisis ton écran' : 'J\'ouvre le micro', enregistre: redit ? 'C\'est bon' : 'Pause', pause: 'Continuer', traite: 'Je prépare le MP3' };
   e.classList.remove('alerte');
   $('#etat-texte').textContent = mots[m];
-  bouton.setAttribute('aria-label', m === 'enregistre' ? 'Mettre en pause' : m === 'ouvre' ? 'Annuler' : m === 'pause' ? 'Continuer d\'enregistrer' : 'Enregistrer');
+  bouton.setAttribute('aria-label', m === 'enregistre' ? (redit ? 'C\'est bon' : 'Mettre en pause') : m === 'ouvre' ? 'Annuler' : m === 'pause' ? 'Continuer d\'enregistrer' : 'Enregistrer');
   document.title = { repos: 'Mes voix', ouvre: 'Mes voix', enregistre: '● J\'enregistre', pause: 'En pause', traite: 'Je prépare le MP3' }[m];
   for (const z of ['#haut', '#prises']) $(z).inert = m === 'enregistre' || m === 'ouvre' || m === 'pause';
-  $('#montage').hidden = m !== 'pause';
+  $('#montage').hidden = m !== 'pause' && !redit;             // il voit la place de la phrase qu'il refait
+  racine.classList.toggle('redit', redit);
+  if (redit) $('#m-aide').textContent = 'Dis ta phrase, puis appuie. Le reste est gardé.';
+  if (m === 'pause') P.place = $('#montage').offsetTop + ($('#m-aide').offsetTop || piste.offsetTop) - 22 - parseFloat(racine.style.getPropertyValue('--ligne-y'));      // la place du texte au-dessus de la bande
+  else decaler(0);
   requestAnimationFrame(() => { grille.mesurer(); reveiller(); });
 }
 /* La lumière baisse depuis le bouton quand on enregistre, et revient quand on arrête */
@@ -609,9 +622,10 @@ document.addEventListener('pointerdown', e => { rattrape = false; if (fondu && e
 document.addEventListener('click', e => { if (rattrape && e.target === racine) { rattrape = false; document.elementFromPoint(e.clientX, e.clientY)?.closest('button')?.click(); } }, true);
 
 /* Une prise en cours. son : tout ce qui est déjà dit, à 48 kHz ; clair : le même, sans l'écho de la pièce ;
-   fil : où en était la lecture du texte à chaque instant ; reprise : l'endroit où l'on continue. */
+   fil : où en était le défilement du texte à chaque instant ; suite : ce qui revient après la phrase qu'il refait. */
 const HZ = 48000, RIEN = new Float32Array(0);
-const nouvelle = o => ({ id: uid(), texte: R.texte, source: R.source, fs: son.fs, son: RIEN, clair: RIEN, version: 0, reprise: 0, fil: [], suite: null, pile: [], blocs: [], lot: [], trace: [], recu: 0, n: 0, temps: 0, voix: 0, entendu: false, bloc: E.bloc >= 0 ? P.blocs[E.bloc].texte : null, ...o });
+let versions = 0;                                          // un numéro par état du son : jamais deux fois le même
+const nouvelle = o => ({ id: uid(), texte: R.texte, source: R.source, fs: son.fs, son: RIEN, clair: RIEN, version: ++versions, fil: [], suite: null, queue: null, neuf: null, pile: [], blocs: [], lot: [], trace: [], recu: 0, n: 0, temps: 0, voix: 0, entendu: false, bloc: E.bloc >= 0 ? P.blocs[E.bloc].texte : null, ...o });
 let veille;
 async function demarrer(refaire = null) {
   if (E.mode !== 'repos') return;
@@ -656,7 +670,7 @@ function secourir(p) {
 /* Après une pause ou une coupe, la copie repart de ce qui est gardé */
 function resauver(p) {
   p.n = 0; p.lot = [];
-  base.remplacer('secours', IDBKeyRange.bound([p.id, 0], [p.id, 1e9]), { ...depot(p), fs: HZ, son: p.son.slice(0, p.reprise).buffer }).catch(() => { });
+  base.remplacer('secours', IDBKeyRange.bound([p.id, 0], [p.id, 1e9]), { ...depot(p), fs: HZ, son: p.son.slice().buffer }).catch(() => { });
 }
 const oublierSecours = id => base.oter('secours', IDBKeyRange.bound([id, 0], [id, 1e9])).catch(() => { });
 function unir(l) {
@@ -698,31 +712,35 @@ function relief(x) {
 }
 /* Range dans la prise ce qui vient d'être dit : sans le clic, sans les blancs autour */
 async function ranger(p, clic) {
-  let x = unir(p.blocs), trace = p.trace, fs = p.fs;
-  p.blocs = []; p.lot = []; p.trace = []; p.recu = 0;
-  if (clic) x = x.subarray(0, Math.max(0, x.length - Math.round(fs * 0.06)));
-  x = await a48(x, fs);
-  const v = relief(x).voix, de = v.indexOf(1), a = v.lastIndexOf(1), avant = p.son.length;
+  let x = unir(p.blocs), trace = p.trace;
+  p.blocs = []; p.lot = []; p.trace = []; p.recu = 0; p.neuf = null;
+  if (clic) x = x.subarray(0, Math.max(0, x.length - Math.round(p.fs * 0.06)));
+  x = await a48(x, p.fs);
+  const r = relief(x), de = r.voix.indexOf(1), a = r.voix.lastIndexOf(1), avant = p.son.length, s = p.suite;
   if (de >= 0) {
-    let deb = Math.max(0, de * 480 - (avant ? 4800 : 24000)), fin = Math.min(x.length, (a + 1) * 480 + (p.suite ? 7200 : 16800));
+    const [tete, queue] = s ? p.air : [avant ? 4800 : 24000, 16800], deb = Math.max(0, de * 480 - tete), fin = Math.min(x.length, (a + 1) * 480 + queue);
     x = x.slice(deb, fin);
-    if (p.egal && avant) { const g = borne(10 ** ((relief(p.son).haut - relief(x).haut) / 20), 0.05, 200); for (let i = 0; i < x.length; i++) x[i] *= g; }
-    if (avant) {                                         // la pause ne s'entend pas : il reste un souffle entre les deux
+    const ecart = p.pile.length ? p.pile.at(-1).vu.haut - r.haut : 0;                       // plus loin du micro, ou un autre jour : même force que le reste
+    if (p.pile.at(-1)?.son.length && (p.egal || Math.abs(ecart) > 5)) { const g = borne(10 ** (ecart / 20), 0.05, 200); for (let i = 0; i < x.length; i++) x[i] *= g; }
+    if (avant && !s) {                                     // la pause ne s'entend pas : il reste un souffle entre les deux
       const dernier = relief(p.son).voix.lastIndexOf(1);
       if (dernier >= 0) raccourcir(p, Math.min(avant, (dernier + 1) * 480 + 9600));
     }
     const la = p.son.length, f = la ? Math.min(FONDU, la, x.length) : 0;
-    p.fil.push(...trace.map(([t, u]) => [t * HZ - deb, u]).filter(([t]) => t >= 0 && t <= x.length).map(([t, u]) => [la - f + t, u]));
+    const parle = de * 480 - deb, suivi = trace.map(([t, u]) => [t * HZ - deb, u]).filter(([t]) => t >= 0 && t <= x.length);
+    if (p.dit) suivi.splice(0, p.dit[1] ? suivi.length : suivi.filter(([t]) => t <= parle + 2880).length, [parle, p.dit[0], 1], ...(p.dit[1] ? [[(a + 1) * 480 - deb, p.dit[1], 1]] : []));
+    p.fil = [...p.fil, ...suivi.map(([t, ...u]) => [la - f + t, ...u])];
     p.son = la ? souder(p.son, x) : x;
+    if (s) p.neuf = [la - f, p.son.length];
   }
-  if (p.suite) {                                         // il redisait un morceau du milieu : la suite reprend sa place
-    const s = p.suite, la = p.son.length, f = la ? Math.min(FONDU, la, s.son.length) : 0;
-    p.suite = null;
-    p.fil.push(...s.fil.map(([t, u]) => [la - f + t, u]));
-    if (p.clair.length > la) p.clair = p.clair.slice(0, la);
+  if (s) {                                                 // il refaisait une phrase : la suite reprend sa place
+    const la = p.son.length, f = la ? Math.min(FONDU, la, s.son.length) : 0;
+    p.fil = [...p.fil, ...s.fil.map(([t, ...u]) => [la - f + t, ...u])];
     p.son = la ? souder(p.son, s.son) : s.son;
+    p.queue = s.clair && la ? { la, clair: s.clair } : null;                                 // sa version nettoyée est déjà prête
+    p.suite = null;
   }
-  p.version++; p.reprise = p.son.length;
+  p.version = ++versions;
   return de >= 0;
 }
 /* Ne garde que le début, jusqu'à s */
@@ -731,7 +749,7 @@ function raccourcir(p, s) {
   p.son = p.son.slice(0, s);
   p.clair = p.clair.subarray(0, Math.min(p.clair.length, Math.max(0, s - FONDU)));
   p.fil = p.fil.filter(([t]) => t <= s);
-  p.version++;
+  p.queue = null; p.version = ++versions;
 }
 function finPrise() {
   const p = E.enCours;
@@ -741,8 +759,14 @@ function finPrise() {
   return p;
 }
 function annulerPrise() {
-  if (E.mode === 'ouvre') { E.jeton++; if (E.enCours) return enPause(); debrancher(); E.refaire = null; mode('repos'); revenir(); return; }
+  if (E.mode === 'ouvre') { E.jeton++; if (E.enCours) { defaire(true); return enPause(M.choix); } debrancher(); E.refaire = null; mode('repos'); revenir(); return; }
   if (E.mode !== 'enregistre' && E.mode !== 'pause') return;
+  if (E.mode === 'enregistre' && E.enCours.pile.length) {    // on n'annule que ce qu'il est en train de dire
+    const q = E.enCours, redit = !!q.suite;
+    Object.assign(q, { blocs: [], lot: [], trace: [] });
+    defaire(true); enPause(M.choix);
+    return annoncer(redit ? 'J\'ai remis ta phrase d\'avant.' : 'Annulé. Ce que tu as dit avant est toujours là.');
+  }
   taire();
   const p = finPrise(), refaire = E.refaire;
   oublierSecours(p.id); veiller();
@@ -769,14 +793,18 @@ const atelier = { w: null, n: 0, attente: new Map(), travail(d) {
 } };
 /* Enlève l'écho de ce qui ne l'est pas encore. Dix secondes d'avant servent d'appui. */
 async function eclaircir(p) {
-  if (!R.net || p.source !== 'micro' || p.fini) return;
-  while (p.clair.length < p.son.length) {
-    const v = p.version, de = p.clair.length, d = Math.max(0, de - 480000);
-    p.travaille ??= atelier.travail({ quoi: 'clair', son: p.son.slice(d), de: de - d });
-    const r = await p.travaille;
-    p.travaille = null;
-    if (r.erreur) { console.warn(r.erreur); p.fini = true; return; }        // tant pis pour l'écho, la prise d'abord
-    if (v === p.version && de === p.clair.length) p.clair = unir([p.clair, r.clair]);
+  if (!R.net || p.source !== 'micro') return;
+  while (p.clair.length < p.son.length && !p.fini) {
+    const etat = () => p.version + '/' + p.clair.length, cle = etat(), q = p.queue;
+    if (p.travail?.cle !== cle) {
+      const de = p.clair.length, d = Math.max(0, de - 480000);
+      p.travail = { cle, fait: atelier.travail({ quoi: 'clair', son: p.son.slice(d, q ? q.la : undefined), de: de - d }) };
+    }
+    const r = await p.travail.fait;
+    if (cle !== etat()) continue;                          // le son a changé entre-temps
+    if (r.erreur) { console.warn(r.erreur); p.fini = true; return; }                          // tant pis pour l'écho, la prise d'abord
+    p.clair = unir([p.clair, r.clair]);
+    if (q) { p.clair = souder(p.clair, q.clair); p.queue = null; }
   }
 }
 /* Terminer : le MP3 */
@@ -788,14 +816,14 @@ async function arreter(seul) {
   $('#annonce').hidden = true;
   if (direct) {
     E.mode = 'range'; secourir(p);
-    const redit = p.suite, dit = await ranger(p, seul !== true);
+    const dit = await ranger(p, seul !== true);
     if (E.enCours !== p) return;
-    if (redit && !dit) defaire(true);
+    if (!dit && p.pile.length) defaire(true);
   }
   finPrise();
   mode('traite'); veiller();
   await eclaircir(p);
-  const n = p.reprise, r = await atelier.travail({ quoi: 'prise', source: p.source, son: p.son.slice(0, n), clair: p.clair.length >= n && n ? p.clair.slice(0, n) : null });
+  const r = await atelier.travail({ quoi: 'prise', source: p.source, son: p.son.slice(), clair: p.clair.length && p.clair.length === p.son.length ? p.clair.slice() : null });
   const refaite = E.refaire && laPrise(E.refaire);
   if ((r.erreur || r.vide) && !direct) { E.enCours = p; lumiere(true); enPause(); annoncer(r.vide ? 'Je n\'entends pas de voix dans ce morceau.' : 'Le MP3 n\'a pas pu être fait. Réessaie.', { duree: 7000 }); return; }
   E.refaire = null;
@@ -812,7 +840,7 @@ async function arreter(seul) {
     oublierSon(refaite.id);
     garderEnMemoire('prises', refaite); garderBrut(refaite.id, p);
     ouvrirPrise(refaite.id); arrivee(refaite.id);
-    annoncer(p.modifie ? 'Prise modifiée.' : 'Prise refaite.', { action: 'Reprendre l\'ancienne', faire: () => { Object.assign(refaite, avant); oublierSon(refaite.id); garderEnMemoire('prises', refaite); if (brut) base.mettre('reglages', brut, 'brut:' + refaite.id).catch(() => { }); else oublierBrut(refaite.id); listerPrises(); } });
+    annoncer(p.modifie ? 'Prise modifiée.' : 'Prise refaite.', { action: 'Remettre l\'ancienne', faire: () => { Object.assign(refaite, avant); oublierSon(refaite.id); garderEnMemoire('prises', refaite); if (brut) base.mettre('reglages', brut, 'brut:' + refaite.id).catch(() => { }); else oublierBrut(refaite.id); listerPrises(); } });
   } else { garderBrut(p.id, p); ajouterPrise({ id: p.id, texte: p.texte, nom: prochainNom(E.textes.find(t => t.id === p.texte)), fichier: null, ...neuf }); }
   conseiller();
 }
@@ -820,25 +848,31 @@ async function arreter(seul) {
 const lireBrut = id => base.lire('reglages', 'brut:' + id).catch(() => null);
 const oublierBrut = id => base.oter('reglages', 'brut:' + id).catch(() => { });
 function garderBrut(id, p) {
-  base.mettre('reglages', { son: Int16Array.from(p.son, v => Math.round(borne(v, -1, 1) * 32767)), reprise: p.reprise, fil: p.fil, cree: Date.now() }, 'brut:' + id)
+  const court = x => Int16Array.from(x, v => Math.round(borne(v, -1, 1) * 32767));
+  base.mettre('reglages', { son: court(p.son), clair: p.clair.length === p.son.length ? court(p.clair) : null, fil: p.fil, corps: E.textes.find(t => t.id === p.texte)?.corps, cree: Date.now() }, 'brut:' + id)
     .then(async () => {                                  // les plus vieux laissent la place : 60 sur PC, 15 sur téléphone
       const l = [...E.prises].sort((a, b) => b.cree - a.cree).slice(MOBILE ? 15 : 60);
       for (const q of l) await oublierBrut(q.id);
     }).catch(e => console.warn(e));
 }
-async function modifier(q) {
+/* Reprendre une prise terminée : elle se rouvre en pause, avec toutes ses phrases */
+async function reprendre(q) {
   if (E.mode !== 'repos' || !q) return;
   finirEdition(); lecteur.pause(); $('#annonce').hidden = true;
-  const b = await lireBrut(q.id);
-  let x = b && Float32Array.from(b.son, v => v / 32767);
+  const b = await lireBrut(q.id), long = t => Float32Array.from(t, v => v / 32767);
+  let x = b && long(b.son);
   if (!x) try { x = (await new OfflineAudioContext(1, 1, HZ).decodeAudioData(q.mp3.slice(0))).getChannelData(0).slice(); }     // vieille prise : on repart du MP3
   catch (e) { console.warn(e); return annoncer('Cette prise ne s\'ouvre pas.'); }
   if (E.mode !== 'repos') return;
   const i = P.blocs.findIndex(z => z.texte === q.bloc);
   if (i !== E.bloc) { E.bloc = -1; if (i >= 0) choisirBloc(i); else plage(); }
-  E.refaire = q.id;
-  E.enCours = nouvelle({ texte: q.texte, source: q.source, bloc: q.bloc, son: x, reprise: b ? b.reprise : x.length, fil: b ? b.fil : [[0, P.debut], [x.length, P.fin]], modifie: true, egal: !b });
+  E.refaire = q.id; R.astuce = 2; noter();
+  if (b?.reprise < x.length) x = x.slice(0, b.reprise);     // d'avant : ce qui était après le trait orange n'était pas gardé
+  const meme = b && (!b.corps || b.corps === texte().corps);                                    // le texte a changé depuis : on cherche ses phrases de nouveau
+  E.enCours = nouvelle({ texte: q.texte, source: q.source, bloc: q.bloc, son: x, clair: b?.clair?.length === x.length ? long(b.clair) : RIEN, fil: meme ? b.fil : [[0, P.debut], [x.length, P.fin]], modifie: true, egal: !b });
   tiroir(null);
+  const p = E.enCours, m = morceaux(p), der = m.filter(t => t.fin > 0).at(-1);
+  if (m.texte && der) { epingler(p, true); p.fil = [...p.fil.filter(q => q[2]), [p.son.length, P.cumul[der.fin]]]; }      // s'il continue, ce sera après la dernière phrase dite
   lumiere(true); enPause();
 }
 function ajouterPrise(p) {
@@ -849,13 +883,14 @@ function ajouterPrise(p) {
   listerPrises(p.id);
   arrivee(p.id);
   if (document.hidden) document.title = '✓ Prise prête';      // il est sur un autre onglet : il le voit en haut
+  if ((R.astuce || 0) < 2) { R.astuce = (R.astuce || 0) + 1; noter(); annoncer('Une phrase ratée ? Refais juste celle-là.', { action: 'Reprendre', faire: () => reprendre(laPrise(p.id)), duree: 8000 }); }
 }
 function afficherTemps() {
   const p = E.enCours;
   if (!p) return;
   const muet = !p.entendu && p.temps > (p.source === 'pc' ? 15 : 4), fort = son.fort > 0.6;
-  $('#temps').textContent = horloge(p.son.length / HZ + (p.entendu ? p.temps - p.voix : 0));
-  const mot = muet ? (p.source === 'pc' ? 'Rien n\'arrive. Lance la voix.' : 'Je ne t\'entends pas') : fort && p.source === 'micro' ? 'Trop fort, recule un peu' : p.source === 'pc' ? 'Je m\'arrête tout seul' : 'Pause';
+  $('#temps').textContent = horloge((p.suite ? 0 : p.son.length / HZ) + (p.entendu ? p.temps - p.voix : 0));
+  const mot = muet ? (p.source === 'pc' ? 'Rien n\'arrive. Lance la voix.' : 'Je ne t\'entends pas') : fort && p.source === 'micro' ? 'Trop fort, recule un peu' : p.source === 'pc' ? 'Je m\'arrête tout seul' : p.suite ? 'C\'est bon' : 'Pause';
   if ($('#etat-texte').textContent !== mot) { $('#etat-texte').textContent = mot; $('#etat').classList.toggle('alerte', muet || (fort && p.source === 'micro')); grille.mesurer(); }
 }
 const basculer = () => ({ repos: () => demarrer(), ouvre: annulerPrise, enregistre: pauser, pause: continuer })[E.mode]?.();
@@ -893,88 +928,116 @@ document.addEventListener('visibilitychange', () => {
   else { reveiller(); if (E.mode === 'repos') document.title = 'Mes voix'; if (E.mode === 'enregistre') navigator.wakeLock?.request('screen').then(v => { veille = v; }).catch(() => { }); }
 });
 
-/* ============ En pause : réécouter, revenir en arrière, couper, redire ============ */
-const oreille = new Audio(), piste = $('#m-piste'), BORD = 18;
-const M = { choix: null, ici: -1, fin: 0, geste: null, wav: null, jeton: 0, prepare: false, ferme: null };
+/* ============ En pause : toucher une phrase pour la réécouter, la refaire ou la couper. Le reste ne bouge pas. ============ */
+const oreille = new Audio(), piste = $('#m-piste'), bande = $('#m-bande'), dessin = bande.firstElementChild, auDoigt = matchMedia('(pointer:coarse)');
+const BORD = 10, SUITE = 78;                               // la marge, et la place de « Suite » au bout
+/* choix : [début, fin] de ce qui est choisi, en échantillons ; null : on continue à la suite */
+const M = { choix: null, refait: false, depart: null, ici: -1, fin: 0, geste: null, glisse: 0, wav: null, jeton: 0, prepare: false, pps: 1, pose: '', libre: false, vif: [] };
 const vueDe = p => p.vu?.version === p.version ? p.vu : (p.vu = { ...relief(p.son), version: p.version });
+const plan = () => E.mode === 'pause' ? E.enCours : E.enCours?.pile.at(-1);      // pendant qu'il refait une phrase, on montre encore la prise d'avant
 
 async function pauser() {
   if (E.mode !== 'enregistre') return;
-  const p = E.enCours;
+  const p = E.enCours, redit = !!p.suite;
   E.mode = 'range';                                        // le micro n'écrit plus dans la prise
-  const redit = p.suite, dit = await ranger(p, true);
+  const dit = await ranger(p, true);
   if (E.enCours !== p) return;
-  if (redit && !dit) defaire(true);                        // il n'a rien redit : le morceau revient
-  if (p.son.length) { enPause(); if (!dit) annoncer(redit ? 'Je n\'ai rien entendu. J\'ai remis le morceau.' : 'Je n\'ai rien entendu de nouveau.'); return; }
+  const rien = !dit && p.pile.length > 0;
+  if (rien) defaire(true);                                 // il n'a rien dit : tout redevient comme avant
+  if (p.son.length) {
+    enPause(rien ? M.choix : p.neuf && couvrir(p, ...p.neuf), !rien && redit);
+    if (rien) annoncer(redit ? 'Je n\'ai rien entendu. J\'ai remis ta phrase d\'avant.' : 'Je n\'ai rien entendu de nouveau.');
+    return;
+  }
   finPrise(); oublierSecours(p.id); veiller();
   E.refaire = null; mode('repos'); revenir();
   annoncer('Je ne t\'ai pas entendu.', { duree: 9000, ...(p.source === 'micro' ? { action: 'Trouver mon micro', faire: essayerMicro } : {}) });
 }
-function enPause() {
+function enPause(choix = null, refait = false) {
   const p = E.enCours;
-  M.choix = null; M.ferme = null;
   veiller(true);
   mode('pause');
-  suivre(p.reprise); majMontage();
+  M.choix = choix; M.refait = refait; M.depart = null;
+  viserTexte(); majMontage(); montrer(true);
   resauver(p); eclaircir(p);
 }
-async function continuer() {
+/* Le gros bouton : il refait ce qui est choisi, sinon il continue à la suite */
+function continuer() {
   if (E.mode !== 'pause') return;
+  if (M.choix) return redire();
   const p = E.enCours;
+  taire();
+  if (M.depart !== null) epingler(p, true);                // il part d'un autre endroit du texte : ce qui est dit ne change plus
   empiler(p);
-  if (p.reprise < p.son.length) { raccourcir(p, calmer(p, p.reprise, 5)); p.reprise = p.son.length; resauver(p); }
+  p.dit = M.depart === null ? null : [M.depart, null];
   capter(p);
 }
-/* Refaire seulement le morceau choisi : la suite attend et reprend sa place après */
-function redire() {
+/* Refaire ce qui est choisi : la suite attend et reprend sa place après. bout : refaire d'ici jusqu'à la fin. */
+function redire(bout) {
   if (E.mode !== 'pause' || !M.choix) return;
-  const p = E.enCours, [a, b] = M.choix.map(s => calmer(p, s));
+  taire();
+  const p = E.enCours, v = vueDe(p).voix, [a, z] = M.choix, b = bout === true ? p.son.length : z, mots = M.choix.mots || motsEntre(p, a, b);
+  const i = v.indexOf(1, Math.floor(a / 480)) * 480, j = (v.lastIndexOf(1, Math.ceil(b / 480)) + 1) * 480;
+  p.dit = mots && [P.cumul[mots[0]], b < p.son.length && /phrase|ajout/.test(quoi()) ? P.cumul[mots[1]] : null];      // les mots qu'il va redire, on les connaît déjà
+  if (b < p.son.length) epingler(p, true);
   empiler(p);
-  p.suite = { son: p.son.slice(b), fil: p.fil.filter(([t]) => t >= b).map(([t, u]) => [t - b, u]) };
-  suivre(a); raccourcir(p, a); p.reprise = p.son.length;
+  if (b < p.son.length) {
+    p.suite = { son: p.son.slice(b), clair: p.clair.length === p.son.length ? p.clair.slice(b) : null, fil: p.fil.filter(([t]) => t >= b).map(([t, ...u]) => [t - b, ...u]) };
+    p.air = i >= 0 && i < b && j > a ? [i - a, b - j].map(s => borne(s, 2880, 19200)) : [7200, 7200];      // les mêmes respirations qu'avant autour de la phrase
+  }
+  raccourcir(p, a);
+  if (mots) { P.u = P.depart = P.cumul[mots[0]]; if (p.suite) P.stop = P.cumul[mots[1]]; }
+  if (!p.suite) { M.choix = null; viserMots(null); }
+  feuille.classList.toggle('redit', !!p.suite && !!mots);
+  marquer();
   capter(p);
 }
 async function capter(p) {
-  taire();
-  M.choix = null; $('#annonce').hidden = true;
+  M.vif = []; $('#annonce').hidden = true;
   const jeton = ++E.jeton;
   if (son.source !== p.source || son.piste?.readyState !== 'live') mode('ouvre');
   let ok = false;
   try { ok = await brancher(p.source); } catch (e) { console.error(e); }
   if (jeton !== E.jeton || E.enCours !== p) return;
-  if (!ok) { defaire(true); return enPause(); }
+  if (!ok) { defaire(true); return enPause(M.choix); }
   son.tampon = [];
   Object.assign(p, { blocs: [], lot: [], trace: [], recu: 0, temps: 0, voix: 0, entendu: false, fs: son.fs });
   lancer();
 }
 
-/* Chaque coupe peut se défaire */
+/* Chaque changement peut se défaire */
 function empiler(p) {
-  p.pile.push({ son: p.son, clair: p.clair, fil: p.fil, reprise: p.reprise });
-  while (p.pile.length > 30 || p.pile.reduce((a, e) => a + e.son.length, 0) > 1.5e8) p.pile.shift();
+  p.pile.push({ son: p.son, clair: p.clair, fil: p.fil, queue: p.queue, version: p.version, vu: vueDe(p), choix: M.choix });
+  while (p.pile.length > 40 || (p.pile.length > 1 && p.pile.reduce((a, e) => a + e.son.length, 0) > (MOBILE ? 1.5e7 : 6e7))) p.pile.shift();
 }
 function defaire(muet) {
   const p = E.enCours, e = p?.pile.pop();
   if (!e) return;
-  Object.assign(p, e, { suite: null }); p.version++;
-  M.choix = null;
-  if (muet !== true) { taire(); suivre(p.reprise); majMontage(); resauver(p); eclaircir(p); }
+  taire();
+  const { choix, ...avant } = e;
+  Object.assign(p, avant, { suite: null, neuf: null });
+  M.choix = choix; M.refait = false;
+  if (muet !== true) { viserTexte(); majMontage(); if (choix) montrer(); resauver(p); eclaircir(p); }
 }
 function couper() {
   if (E.mode !== 'pause' || !M.choix) return;
-  const p = E.enCours, [a, b] = M.choix.map(s => s < 960 ? 0 : s > p.son.length - 960 ? p.son.length : calmer(p, s));
-  M.choix = null;
-  if (b - a < 960) return majMontage();
-  taire(); empiler(p);
-  const avant = vueDe(p), A = p.son.subarray(0, a), B = p.son.subarray(b), f = Math.min(FONDU, A.length, B.length), long = b - a + f;
-  p.clair = p.clair.length === p.son.length ? souder(p.clair.subarray(0, a), p.clair.subarray(b)) : p.clair.subarray(0, Math.min(p.clair.length, Math.max(0, a - FONDU)));
-  p.fil = [...p.fil.filter(([t]) => t <= a), ...p.fil.filter(([t]) => t >= b).map(([t, u]) => [t - long, u])];
-  M.ferme = calme.matches ? null : { a, b, n: p.son.length, db: avant, t0: performance.now(), reprise: p.reprise };
-  p.son = souder(A, B); p.version++;
-  p.reprise = p.reprise >= b ? p.reprise - long : Math.min(p.reprise, a);
-  if (p.reprise > p.son.length - 480) p.reprise = p.son.length;
-  suivre(p.reprise); majMontage(); resauver(p); eclaircir(p); reveiller();
-  annoncer('Morceau coupé.', { action: 'Annuler', faire: () => { if (E.enCours === p && E.mode === 'pause') defaire(); } });
+  const p = E.enCours, v = vueDe(p).voix, n = p.son.length, q = quoi();
+  if (q === 'ajout') return;
+  let [a, b] = M.choix.map(s => s < 960 ? 0 : s > n - 960 ? n : s);
+  if (q === 'morceau') [a, b] = [a, b].map(s => s && s < n ? calmer(p, s) : s);
+  else if (a && b < n) {                                   // une phrase entière ou un blanc : il reste une respiration normale entre les voisines
+    const av = (v.lastIndexOf(1, Math.floor(a / 480)) + 1) * 480, ap = v.indexOf(1, Math.ceil(b / 480)) * 480;
+    if (av && ap > 0 && a - av + ap - b > 21600) { a = Math.max(av, Math.min(a, av + 9600)); b = Math.min(ap, Math.max(b, ap - 9600)); }
+  }
+  if (b - a < 960) return;
+  taire(); epingler(p, true); empiler(p);
+  const A = p.son.subarray(0, a), B = p.son.subarray(b), long = b - a + Math.min(FONDU, A.length, B.length);
+  p.clair = p.clair.length === n ? souder(p.clair.subarray(0, a), p.clair.subarray(b)) : p.clair.subarray(0, Math.min(p.clair.length, Math.max(0, a - FONDU)));
+  p.fil = [...p.fil.filter(([t]) => t <= a), ...p.fil.filter(([t]) => t >= b).map(([t, ...u]) => [t - long, ...u])];
+  p.son = souder(A, B); p.queue = null; p.version = ++versions;
+  M.choix = null; M.refait = false;
+  viserTexte(); majMontage(); resauver(p); eclaircir(p); reveiller();
+  annoncer({ phrase: 'Phrase coupée.', blanc: 'Blanc coupé.', morceau: 'Morceau coupé.' }[q], { action: 'Annuler', faire: () => { if (E.enCours === p && E.mode === 'pause') defaire(); } });
 }
 /* Le creux le plus calme autour de s : on ne coupe jamais au milieu d'un mot */
 function calmer(p, s, m = 9) {
@@ -983,37 +1046,136 @@ function calmer(p, s, m = 9) {
   for (let i = Math.max(0, c - m); i <= Math.min(db.length - 1, c + m); i++) { const v = db[i] + Math.abs(i - c) * 0.7; if (v < bas) { bas = v; k = i; } }
   return borne(k * 480 + 240, 0, p.son.length);
 }
-/* Débuts de phrases, d'après les respirations */
-function phrases(p) {
-  const { voix } = vueDe(p), d = [];
-  for (let i = 0, fin = -99; i < voix.length; i++) if (voix[i]) { if (i - fin > 25 || !d.length || (i - fin > 11 && i - d.at(-1) > 250)) d.push(i); fin = i; }
-  return d.map(i => Math.max(0, i * 480 - 3840));
+
+/* La prise en phrases, bord à bord : d'après le texte s'il le suit, sinon d'après ses respirations */
+function morceaux(p) {
+  const v = vueDe(p);
+  if (v.morceaux) return v.morceaux;
+  const z = P.blocs[E.bloc], de = z ? z.de : 0, mots = P.mots.slice(de, z ? z.a : undefined);
+  const r = mots.length ? accorder(v.voix, mots, i => { const [u, sur] = pointA(p, i * 480); return [motA(u) - de, sur]; }) : null, m = [];
+  m.texte = !!r && (r.doute < 0.7 || p.fil.some(q => q[2]));
+  const l = m.texte ? r.phrases.map(t => ({ ...t, de: t.de < 0 ? -1 : t.de + de, fin: t.de < 0 ? -1 : t.fin + de, bouts: t.bouts.map(([a, b, d, f]) => [a, b, d < 0 ? -1 : d + de, f + de]) })) : souffles(v.voix);
+  l.forEach((t, i) => {
+    const av = l[i - 1], g = av ? t.a - av.b : 0;
+    t.s0 = 0; t.s1 = p.son.length;
+    if (av && g < 90) t.s0 = av.s1 = calmer(p, (av.b + t.a) * 240, Math.min(9, g >> 1));
+    else if (av) { av.s1 = (av.b + 25) * 480; t.s0 = (t.a - 25) * 480; m.push({ blanc: true, s0: av.s1, s1: t.s0 }); }      // un long silence se voit et se touche aussi
+    m.push(t);
+  });
+  v.morceaux = m;
+  epingler(p);
+  return m;
 }
-function reculer(sens = -1) {
-  if (E.mode !== 'pause') return;
-  const p = E.enCours, d = phrases(p);
-  M.choix = null;
-  viser(sens < 0 ? d.filter(t => t < p.reprise - 12000).pop() ?? 0 : d.find(t => t > p.reprise + 12000) ?? p.son.length);
+/* Une phrase reconnue garde ses mots, même quand on change ce qu'il y a autour. La dernière attend : elle n'est peut-être pas finie. */
+function epingler(p, tout) {
+  const m = morceaux(p), l = m.filter(t => !t.blanc).slice(0, tout ? undefined : -1), fin = l.length ? l.at(-1).b * 480 : 0;
+  if (m.texte && fin) p.fil = [...l.flatMap(t => t.bouts.flatMap(([a, b, d, f]) => d < 0 ? [] : [[a * 480, P.cumul[d], 1], [b * 480, P.cumul[f], 1]])), ...p.fil.filter(([t]) => t > fin)];
 }
-function viser(s) {
-  const p = E.enCours;
-  taire(); p.reprise = s;
-  suivre(s); majMontage(); resauver(p);
+function souffles(voix) {
+  const l = [];
+  for (let i = 0; i < voix.length; i++) if (voix[i]) {
+    const d = l.at(-1), g = d ? i - d.b : 99;
+    if (g > 25 || (g > 11 && i - d.a > 250)) l.push({ a: i, b: i + 1 }); else d.b = i + 1;
+  }
+  return l;
 }
-/* Le texte se remet là où tu en étais à cet instant de la prise */
-function luA(p, s) {
-  const f = p.fil, i = f.findIndex(([t]) => t >= s);
-  if (!f.length) return P.debut;
-  if (i <= 0) return i ? f.at(-1)[1] : f[0][1];
-  const [t0, u0] = f[i - 1], [t1, u1] = f[i];
-  return u0 + (u1 - u0) * borne((s - t0) / (t1 - t0 || 1), 0, 1);
+/* Les phrases entières qui vont de a à b */
+function couvrir(p, a, b) {
+  const l = morceaux(p).filter(m => !m.blanc && Math.min(m.s1, b) - Math.max(m.s0, a) > Math.min(9600, (m.s1 - m.s0) / 3));
+  return l.length ? [l[0].s0, l.at(-1).s1] : null;
 }
-function suivre(s) {
+const quoi = () => { const c = M.choix, t = c && morceaux(E.enCours).find(m => m.s0 === c[0] && m.s1 === c[1]); return !c ? 'suite' : c.mots ? 'ajout' : !t ? 'morceau' : t.blanc ? 'blanc' : 'phrase'; };
+
+/* Le texte et la voix se suivent */
+const luA = (p, s) => pointA(p, s)[0];                     // où en était le défilement
+function pointA(p, s) {                                    // pareil, et si on en est sûr
+  const f = p.fil;
+  if (!f.length) return [P.debut, 0];
+  let a = 0, b = f.length;
+  while (a < b) { const c = (a + b) >> 1; if (f[c][0] >= s) b = c; else a = c + 1; }
+  const pres = ([t, , q]) => q && Math.abs(t - s) < 2880;   // à moins de 60 ms d'un point sûr
+  if (!a) return [f[0][1], pres(f[0]) ? 1 : 0];
+  if (a === f.length) return [f.at(-1)[1], pres(f.at(-1)) ? 1 : 0];
+  const [t0, u0, q0] = f[a - 1], [t1, u1, q1] = f[a];
+  return [u0 + (u1 - u0) * borne((s - t0) / (t1 - t0 || 1), 0, 1), (q0 && q1) || pres(f[a - 1]) || pres(f[a]) ? 1 : 0];
+}
+function motA(u) {
+  let a = 0, b = P.mots.length;
+  while (a < b) { const c = (a + b + 1) >> 1; if (P.cumul[c] <= u) a = c; else b = c - 1; }
+  return a < P.mots.length ? a + borne((u - P.cumul[a]) / (P.cumul[a + 1] - P.cumul[a]), 0, 1) : a;
+}
+function uA(p, s) {                                        // ce qui est dit à cet instant
+  const m = morceaux(p), k = s / 480;
+  let u = null;
+  if (m.texte && k < m.at(-1).b) for (const t of m) for (const [a, b, de, fin] of t.bouts || []) {
+    if (de < 0) continue;
+    if (k < a) return u ?? P.cumul[de];
+    u = P.cumul[fin];
+    if (k < b) return P.cumul[de] + (u - P.cumul[de]) * (k - a) / (b - a);
+  }
+  return luA(p, s);
+}
+function motsEntre(p, a, b) {
+  const m = morceaux(p);
+  let de = Infinity, fin = -1;
+  if (m.texte) for (const t of m) for (const [x, y, d, f] of t.bouts || []) {
+    const i = Math.max(a / 480, x), j = Math.min(b / 480, y);
+    if (d < 0 || j - i < 3) continue;
+    de = Math.min(de, d + Math.round((f - d) * (i - x) / (y - x))); fin = Math.max(fin, d + Math.round((f - d) * (j - x) / (y - x)));
+  }
+  return fin > de ? [de, fin] : null;
+}
+/* Les mots de ce qui est choisi ressortent dans le texte */
+function viserMots(m) {
+  feuille.classList.toggle('vise', !!m);
+  P.mots.forEach((w, i) => w.s.classList.toggle('vise', !!m && i >= m[0] && i < m[1]));
+}
+function viserTexte(fige) {
+  const p = E.enCours, c = M.choix, m = c && (c.mots || motsEntre(p, ...c));
+  P.stop = null; feuille.classList.remove('redit');
+  viserMots(m);
+  if (!fige) aller(m ? P.cumul[m[0]] : c ? uA(p, c[0]) : luA(p, p.son.length), m && P.cumul[m[1]]);
+}
+function aller(u, fin) {
   if (!P.lignes.length) return;
-  P.main = false; P.u = borne(luA(E.enCours, s), P.debut, P.fin);
+  P.main = false; P.u = borne(u, P.debut, P.fin);
   marquer();
-  P.y = P.vers === null ? rideau.scrollTop : P.y; P.vers = hauteur(P.u);
+  let v = hauteur(P.u), d = 0;
+  if (E.mode === 'pause') {                                // en pause il voit aussi ce qui est avant, pour le toucher. Une phrase choisie reste entière à l'écran.
+    const k = ligneDe(P.u), y = P.lignes[k].y, bas = fin ? P.lignes[ligneDe(fin - 0.001)].y - y : 0, libre = P.place - P.h - bas;
+    v = Math.max(0, y - Math.max(0, P.u >= P.fin - 0.01 ? libre : Math.min(libre, P.place * 0.36))); d = y - v;
+  }
+  P.y = P.vers === null ? rideau.scrollTop : P.y; P.vers = v; decaler(d);
   reveiller();
+}
+/* La flèche orange suit la ligne où il en est */
+const decaler = d => { if (P.decal !== d) { P.decal = d; $('#repere').style.translate = `0 ${Math.round(d)}px`; } };
+/* Il touche un mot du texte : ça choisit la phrase où il l'a dit. Une phrase sautée ira à sa place. Pas encore arrivé là : il reprendra la lecture à cet endroit. */
+function toucherMot(w) {
+  const p = E.enCours, m = morceaux(p), u = P.cumul[w];
+  let t = m.texte ? m.filter(t => t.de <= w && w < t.fin).at(-1) : null, d = w, f = w + 1;
+  if (!m.texte && u < luA(p, p.son.length)) { const f = p.fil.findLast(([, v]) => v <= u + 0.5); t = f && m.filter(t => !t.blanc && t.s0 <= f[0]).at(-1); }
+  if (t) return choisir([t.s0, t.s1]);
+  while (d > 0 && P.mots[d - 1].fin !== 2) d--;
+  while (f < P.mots.length && P.mots[f - 1].fin !== 2) f++;
+  const k = m.texte ? m.findIndex(t => t.de >= f) : -1;
+  if (k >= 0) return choisir(Object.assign(m[k - 1]?.blanc ? [m[k - 1].s0, m[k - 1].s1] : [m[k].s0, m[k].s0], { mots: [d, f] }));
+  choisir(null);
+  M.depart = P.cumul[d];
+  aller(M.depart);
+}
+function choisir(c, muet) {
+  if (E.mode !== 'pause') return;
+  taire(); M.choix = c; M.refait = false; M.depart = null;
+  viserTexte(); majMontage(); montrer();
+  if (c && !muet && quoi() === 'phrase') entendre(...c);
+}
+/* Phrase d'avant, phrase d'après */
+function voisine(sens) {
+  if (E.mode !== 'pause') return;
+  const l = morceaux(E.enCours).filter(m => !m.blanc), [a, b] = M.choix || [Infinity, Infinity];
+  const t = sens < 0 ? l.filter(t => t.s1 <= a + 960).pop() || l[0] : l.find(t => t.s0 >= b - 960);
+  choisir(t ? [t.s0, t.s1] : null);
 }
 
 /* Réécouter, déjà sans l'écho */
@@ -1031,6 +1193,7 @@ async function entendre(a, b) {
   if (E.mode !== 'pause' || b - a < 480) return;
   taire();
   const jeton = M.jeton, v = p.version;
+  M.libre = false;
   if (son.source === 'micro') debrancher();                // sinon un casque Bluetooth passe en qualité téléphone
   if (M.wav?.p !== p || M.wav.v !== v) {
     if (IOS && !M.wav) { oreille.src = URL.createObjectURL(enWav(new Float32Array(480))); oreille.play().catch(() => { }); }      // l'iPhone n'autorise le son que sur un doigt posé
@@ -1050,105 +1213,173 @@ async function entendre(a, b) {
 function taire() {
   M.jeton++; M.prepare = false;
   if (!oreille.paused) oreille.pause();
-  if (M.ici >= 0) { M.ici = -1; if (E.mode === 'pause') suivre(E.enCours.reprise); }
+  if (M.ici >= 0) { M.ici = -1; if (E.mode === 'pause') viserTexte(); }
 }
 for (const f of ['play', 'pause', 'ended']) oreille.addEventListener(f, () => { if (E.mode === 'pause') { if (f === 'ended') taire(); majMontage(); reveiller(); } });
 function battreMontage() {
+  const p = E.enCours, c = M.choix, g = M.geste, L = piste.clientWidth;
   if (M.ici >= 0 && !oreille.paused) {
     M.ici = Math.max(M.ici, oreille.currentTime * HZ);
-    if (M.ici >= M.fin) taire(); else suivre(M.ici);
+    if (M.ici >= M.fin) { taire(); majMontage(); }
+    else {
+      if (!c || M.ici < c[0] - 960 || M.ici > c[1] + 960) { feuille.classList.remove('vise'); aller(uA(p, M.ici)); } else feuille.classList.toggle('vise', !!motsEntre(p, ...c));
+      const x = X(M.ici) - piste.scrollLeft, d = (x - L * 0.4) * 0.09;
+      if (!M.libre && (x > L * 0.72 || x < 20)) piste.scrollLeft += Math.abs(d) < 1 ? Math.sign(d) : d;
+    }
+  }
+  if (g?.bouge) {                                          // il tire un bord jusqu'au bout de l'écran : la bande avance
+    const r = piste.getBoundingClientRect(), x = g.x < r.left + 34 ? g.x - r.left - 34 : g.x > r.right - 34 ? g.x - r.right + 34 : 0;
+    if (x) { const a = piste.scrollLeft; piste.scrollLeft += borne(x, -34, 34) * 0.3; if (piste.scrollLeft !== a) tirer(); }
   }
   dessinerMontage();
-  return M.ici >= 0 || !!M.ferme;
+  return M.ici >= 0 || !!g?.bouge;
 }
 
+/* ---- La bande : une case par phrase, l'onde derrière, et « Suite » au bout ---- */
+const X = s => BORD + s / HZ * M.pps;
+function poserTuiles() {
+  const p = plan(), m = morceaux(p), L = piste.clientWidth, n = p.son.length, cle = [p.version, L, auDoigt.matches].join();
+  if (cle !== M.pose) {
+    M.pose = cle;
+    const d = m.filter(t => !t.blanc).map(t => (t.s1 - t.s0) / HZ).sort((a, b) => a - b), tient = (L - 2 * BORD - SUITE) / Math.max(n / HZ, 0.6), petite = d[d.length >> 2] || 1;
+    M.pps = Math.max(tient, Math.min(...(auDoigt.matches ? [66 / petite, 58] : [48 / petite, 44])));      // chaque phrase reste assez large pour se toucher : une longue prise défile
+    piste.classList.toggle('defile', M.pps > tient);
+    bande.style.width = Math.ceil(X(n) + BORD + SUITE) + 'px';
+    dessin.style.width = L + 'px';
+    const f = document.createDocumentFragment();
+    let k = 0;
+    m.forEach((t, i) => {
+      const b = document.createElement('button'), s = document.createElement('span'), mots = t.de >= 0 ? P.mots.slice(t.de, t.fin).map(w => w.s.textContent).join(' ') : '';
+      b.type = 'button'; b.tabIndex = -1; b.dataset.i = i; b.className = t.blanc ? 'blanc' : '';
+      if (!t.blanc) k++;
+      s.textContent = t.blanc ? '' : mots || (m.texte ? '…' : k);
+      b.setAttribute('aria-label', t.blanc ? 'Blanc de ' + secondes((t.s1 - t.s0) / HZ) : mots || 'Phrase ' + k);
+      b.style.left = X(t.s0) + 1.5 + 'px'; b.style.width = Math.max(6, X(t.s1) - X(t.s0) - 3) + 'px';
+      b.append(s); f.append(b);
+    });
+    $('#m-phrases').replaceChildren(f);
+    colorier();
+  }
+}
+function colorier() {
+  const m = morceaux(plan()), c = M.choix;
+  [...$('#m-phrases').children].forEach((b, i) => { const t = m[i], oui = !!c && c[1] > c[0] && t.s0 >= c[0] - 960 && t.s1 <= c[1] + 960; b.classList.toggle('choisie', oui); b.setAttribute('aria-pressed', oui); });
+}
 function majMontage() {
   const p = E.enCours;
   if (E.mode !== 'pause' || !p) return;
-  const c = M.choix, joue = M.ici >= 0 || M.prepare, coupe = p.reprise < p.son.length;
-  $('#m-aide').textContent = c ? 'Morceau choisi : ' + secondes((c[1] - c[0]) / HZ) + '. Tire les bords pour ajuster.' : coupe ? 'Ce qui est après le trait orange ne sera pas gardé.' : 'Tu reprends au trait orange. Glisse sur l\'onde pour couper.';
+  poserTuiles(); colorier();
+  const c = M.choix, q = quoi(), joue = M.ici >= 0 || M.prepare, long = c ? secondes((c[1] - c[0]) / HZ) : '';
+  $('#m-aide').textContent = { suite: p.son.length ? 'Touche une phrase pour la refaire, ou continue.' : 'Il n\'y a plus rien. Recommence.', phrase: M.refait ? 'C\'est fait. Écoute, ou refais-la encore.' : 'Refais-la, le reste ne bouge pas.', blanc: `Un blanc de ${long}. Coupe-le, ou parle ici.`, morceau: `Morceau de ${long}. Tire les bords pour ajuster.`, ajout: 'Pas encore dite. Elle ira à sa place.' }[q];
+  const mot = { suite: 'Continuer', phrase: 'Refaire cette phrase', blanc: 'Parler ici', morceau: 'Refaire ce morceau', ajout: 'Ajouter cette phrase' }[q];
+  if ($('#etat-texte').textContent !== mot) { $('#etat-texte').textContent = mot; bouton.setAttribute('aria-label', mot); grille.mesurer(); }
   $('#m-ecouter span').textContent = M.prepare ? 'Je prépare' : joue ? 'Stop' : 'Écouter';
   $('#m-ecouter use').setAttribute('href', joue ? '#i-pause' : '#i-lire');
-  $('#m-reculer').hidden = !!c;
-  for (const b of ['#m-couper', '#m-redire']) $(b).hidden = !c;
-  $('#m-defaire').hidden = !p.pile.length || !!c;
-  const t = $('#m-reprise');
-  t.hidden = !!c; t.setAttribute('aria-valuemax', Math.round(p.son.length / HZ)); t.setAttribute('aria-valuenow', Math.round(p.reprise / HZ)); t.setAttribute('aria-valuetext', secondes(p.reprise / HZ));
-  $('#temps').textContent = horloge(p.reprise / HZ);
+  $('#m-ecouter').hidden = !p.son.length;
+  $('#m-couper').hidden = !c || q === 'ajout';
+  $('#m-bout').hidden = !c || q === 'blanc' || q === 'ajout' || c[1] >= p.son.length;
+  $('#m-defaire').hidden = !p.pile.length;
+  $('#m-suite').classList.toggle('choisie', !c); $('#montage').classList.toggle('choix', !!c);
+  $('#m-ecouter').setAttribute('aria-label', M.prepare ? 'Je prépare' : joue ? 'Stop' : 'Écouter'); $('#m-ecouter').classList.toggle('attend', M.prepare);
+  $('#temps').textContent = horloge(p.son.length / HZ);
   dessinerMontage();
 }
+/* Amène ce qui est choisi sous les yeux */
+function montrer(vite) {
+  const c = M.choix, L = piste.clientWidth, g = piste.scrollLeft, a = c ? X(c[0]) : bande.offsetWidth - SUITE, b = c ? X(c[1]) : bande.offsetWidth;
+  const v = a < g + 30 ? a - 46 : b > g + L - 30 ? Math.min(a - 30, b - L + (c ? 46 : 0)) : g;
+  if (v !== g) piste.scrollTo({ left: v, behavior: vite || calme.matches ? 'auto' : 'smooth' });
+}
 function dessinerMontage() {
-  const p = E.enCours, c = piste.firstElementChild, W = c.clientWidth, H = c.clientHeight;
-  if (E.mode !== 'pause' || !p || !W) return;
-  const d = Math.min(2, devicePixelRatio || 1), x = c.getContext('2d'), L = W - 2 * BORD;
-  if (c.width !== Math.round(W * d) || c.height !== Math.round(H * d)) { c.width = Math.round(W * d); c.height = Math.round(H * d); }
-  x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, W, H);
-  let f = M.ferme, k = 0;
-  if (f) { k = borne((performance.now() - f.t0) / 260, 0, 1); k = 1 - (1 - k) ** 3; if (k >= 1) f = M.ferme = null; }
-  const v = f ? f.db : vueDe(p), n = Math.max(1, f ? f.n : p.son.length), trou = f ? (f.b - f.a) * k : 0, tot = n - trou;
-  const X = s => BORD + (f ? s < f.a ? s : s < f.b ? f.a + (s - f.a) * (1 - k) : s - trou : s) / tot * L;
-  const S = px => { const s = (px - BORD) / L * tot; return !f || s < f.a ? s : s < f.b - trou ? f.a + (s - f.a) / (1 - k) : s + trou; };
-  const reprise = f ? f.reprise : p.reprise, ch = M.choix;
-  if (ch) { x.fillStyle = 'rgba(255,138,53,.2)'; x.beginPath(); x.roundRect(X(ch[0]), 1, Math.max(2, X(ch[1]) - X(ch[0])), H - 2, 8); x.fill(); }
+  const p = plan(), L = piste.clientWidth, H = dessin.clientHeight;
+  if (!p || !L || $('#montage').hidden) return;
+  poserTuiles();
+  const d = Math.min(2, devicePixelRatio || 1), x = dessin.getContext('2d'), g = piste.scrollLeft, n = p.son.length, c = M.choix, refait = E.mode !== 'pause';
+  if (dessin.width !== Math.round(L * d) || dessin.height !== Math.round(H * d)) { dessin.width = Math.round(L * d); dessin.height = Math.round(H * d); }
+  x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, L, H);
   x.lineCap = 'round'; x.lineWidth = 3;
-  const N = Math.floor(L / 5), haut = v.haut, bas = v.fond;
-  for (let i = 0; i < N; i++) {
-    const px = BORD + i * 5 + 2.5, a = Math.floor(S(px - 2.5) / 480), b = Math.max(a + 1, Math.ceil(S(px + 2.5) / 480)), s = S(px);
+  const v = vueDe(p), titre = H > 70 ? 24 : 0, milieu = (H + titre) / 2, haut = H - titre - 22, par = HZ / 480 / M.pps;
+  const barre = (px, h) => { x.beginPath(); x.moveTo(px - g, milieu - h / 2); x.lineTo(px - g, milieu + h / 2); x.stroke(); };
+  for (let k = Math.max(0, Math.floor((g - BORD) / 5)); ; k++) {
+    const px = BORD + k * 5 + 2.5, a = Math.floor(k * 5 * par), b = Math.max(a + 1, Math.ceil((k * 5 + 5) * par)), s = (k * 5 + 2.5) * par * 480;
+    if (px > g + L || s >= n) break;
+    const dans = c && s >= c[0] && s <= c[1];
+    if (refait && dans) continue;
     let m = -200;
-    for (let j = Math.max(0, a); j < b && j < v.db.length; j++) if (v.db[j] > m) m = v.db[j];
-    const h = Math.max(0.5, borne((m - bas) / (haut - bas || 1), 0, 1.06) ** 1.35 * (H - 14)) / 2, dans = ch && s >= ch[0] && s <= ch[1];
-    const garde = s < reprise, passe = M.ici >= 0 && s > M.ici;
-    x.globalAlpha = ch && !dans ? 0.35 : passe && garde ? 0.5 : 1;
-    x.strokeStyle = dans ? '#ffb27d' : garde || ch ? LOGO_NUIT[Math.round(borne(s / n, 0, 1) * (LOGO_NUIT.length - 1))] : 'rgba(255,255,255,.17)';
-    x.beginPath(); x.moveTo(px, H / 2 - h); x.lineTo(px, H / 2 + h); x.stroke();
+    for (let j = a; j < b && j < v.db.length; j++) if (v.db[j] > m) m = v.db[j];
+    x.globalAlpha = refait ? 0.3 : c && !dans ? 0.5 : M.ici >= 0 && s > M.ici ? 0.6 : 1;
+    x.strokeStyle = dans ? '#ffb27d' : LOGO_NUIT[Math.round(borne(s / n, 0, 1) * (LOGO_NUIT.length - 1))];
+    barre(px, Math.max(0.5, borne((m - v.fond) / (v.haut - v.fond || 1), 0, 1.06) ** 1.35 * haut));
+  }
+  if (refait && c && c[1] > c[0]) {                                       // la phrase qu'il refait se dessine en direct
+    const de = X(c[0]) + 8, N = Math.max(1, Math.floor((X(c[1]) - X(c[0]) - 14) / 5)), t = M.vif, q = Math.max(1, t.length * 0.0213 * M.pps / 5 / N);
+    x.globalAlpha = 1; x.strokeStyle = '#ff8a35';
+    for (let k = 0; k < N; k++) { const i = Math.floor(k * 5 * q / M.pps / 0.0213), j = Math.max(i + 1, Math.floor((k + 1) * 5 * q / M.pps / 0.0213)); if (i >= t.length) break; barre(de + k * 5 + 2.5, Math.max(0.5, Math.max(...t.slice(i, j)) ** 1.2 * haut)); }
   }
   x.globalAlpha = 1;
-  if (ch) for (const s of ch) { x.fillStyle = '#ff8a35'; x.beginPath(); x.roundRect(X(s) - 2.5, 1, 5, H - 2, 2.5); x.fill(); x.fillStyle = '#fff'; x.fillRect(X(s) - 0.5, H / 2 - 7, 1, 14); }
-  if (M.ici >= 0) { x.fillStyle = '#fff'; x.fillRect(X(M.ici) - 1, 0, 2, H); }
-  $('#m-reprise').style.transform = `translateX(${X(reprise).toFixed(1)}px)`;
+  for (const [id, s, oui] of [['#m-g', c?.[0], c && (!refait || c[0] === c[1])], ['#m-d', c?.[1], c && !refait && c[1] > c[0]], ['#m-tete', M.ici, M.ici >= 0]]) { const e = $(id); e.hidden = !oui; if (oui) e.style.transform = `translateX(${X(s).toFixed(1)}px)`; }
 }
-/* Sur l'onde : un clic écoute, un glissé choisit un morceau, le trait orange se tire */
-const ou = (e, p) => { const r = piste.getBoundingClientRect(); return Math.round(borne((e.clientX - r.left - BORD) / (r.width - 2 * BORD), 0, 1) * p.son.length); };
+/* À la souris, un glissé choisit juste un bout. Au doigt, une longue bande défile et les bords orange se tirent. */
+function tirer() {
+  const g = M.geste, p = E.enCours, t = borne(Math.round((g.x - bande.getBoundingClientRect().left - BORD) / M.pps * HZ), 0, p.son.length);
+  let s = t, pres = 9 / M.pps * HZ;
+  for (const m of morceaux(p)) for (const b of [m.s0, m.s1]) if (Math.abs(b - t) < pres) { pres = Math.abs(b - t); s = b; }       // les bords des phrases attirent
+  M.choix = s < g.fixe ? [s, g.fixe] : [g.fixe, s]; M.refait = false;
+  viserTexte(true); majMontage();
+}
 piste.onpointerdown = e => {
-  const p = E.enCours;
-  if (E.mode !== 'pause' || !p || e.button) return;
-  e.preventDefault(); piste.setPointerCapture(e.pointerId);
-  const r = piste.getBoundingClientRect(), prise = e.pointerType === 'mouse' ? 13 : 24, pres = s => Math.abs(r.left + BORD + s / p.son.length * (r.width - 2 * BORD) - e.clientX) <= prise, s = ou(e, p), c = M.choix;
-  if (c && pres(c[0])) M.geste = { fixe: c[1], bouge: true };
-  else if (c && pres(c[1])) M.geste = { fixe: c[0], bouge: true };
-  else if (!c && pres(p.reprise)) { M.geste = { trait: true }; taire(); }
-  else M.geste = { fixe: s, x0: e.clientX, bouge: false };
+  if (E.mode !== 'pause' || e.button) return;
+  const bord = M.choix?.mots ? -1 : ['m-d', 'm-g'].indexOf(e.target.id);
+  if (bord < 0 && (e.target.closest('#m-suite') || (e.pointerType !== 'mouse' && piste.classList.contains('defile')))) return;
+  M.geste = { x: e.clientX, x0: e.clientX, bouge: bord >= 0, fixe: bord >= 0 ? M.choix[bord] : borne(Math.round((e.clientX - bande.getBoundingClientRect().left - BORD) / M.pps * HZ), 0, E.enCours.son.length) };
+  if (bord >= 0) { e.preventDefault(); piste.setPointerCapture(e.pointerId); taire(); }
 };
 piste.onpointermove = e => {
-  const g = M.geste, p = E.enCours;
-  if (!g || !p) { if (p && E.mode === 'pause') { const r = piste.getBoundingClientRect(), pres = s => Math.abs(r.left + BORD + s / p.son.length * (r.width - 2 * BORD) - e.clientX) <= 13; piste.classList.toggle('tire', M.choix ? M.choix.some(pres) : pres(p.reprise)); } return; }
-  const s = ou(e, p);
-  if (g.trait) { p.reprise = s > p.son.length - 4800 ? p.son.length : s; suivre(p.reprise); majMontage(); return; }
-  if (!g.bouge && Math.abs(e.clientX - g.x0) < 6) return;
-  if (!g.bouge) { g.bouge = true; taire(); }
-  M.choix = [Math.min(g.fixe, s), Math.max(g.fixe, s)];
-  majMontage();
+  const g = M.geste;
+  if (!g || E.mode !== 'pause') return;
+  g.x = e.clientX;
+  if (!g.bouge) { if (Math.abs(g.x - g.x0) < 7) return; g.bouge = true; piste.setPointerCapture(e.pointerId); taire(); }
+  tirer(); reveiller();
 };
-piste.onpointerup = e => {
-  const g = M.geste, p = E.enCours;
+piste.onpointerup = piste.onpointercancel = () => {
+  const g = M.geste;
   M.geste = null;
-  if (!g || !p || E.mode !== 'pause') return;
-  if (g.trait) return viser(p.reprise >= p.son.length ? p.son.length : calmer(p, p.reprise));
-  const s = ou(e, p), c = M.choix;
-  if (g.bouge) { if (c && c[1] - c[0] < 2400) M.choix = null; return majMontage(); }
-  if (c && (s < c[0] || s > c[1])) { M.choix = null; taire(); return majMontage(); }
-  entendre(s, c ? c[1] : s < p.reprise ? p.reprise : p.son.length);
+  if (!g?.bouge || E.mode !== 'pause') return;
+  M.glisse = performance.now();                            // le clic qui suit n'en est pas un
+  if (M.choix[1] - M.choix[0] < 2400) M.choix = null;
+  viserTexte(); majMontage();
 };
-piste.onpointercancel = () => { M.geste = null; };
+bande.onclick = e => {
+  if (E.mode !== 'pause' || performance.now() - M.glisse < 90) return;
+  const b = e.target.closest('button');
+  b?.blur();
+  if (!b) return;
+  if (b.id === 'm-suite') return choisir(null);
+  const t = morceaux(E.enCours)[b.dataset.i], c = M.choix;
+  if (c && c[0] === t.s0 && c[1] === t.s1 && (M.ici >= 0 || M.prepare)) { taire(); return majMontage(); }
+  choisir([t.s0, t.s1]);
+};
+piste.addEventListener('scroll', reveiller, { passive: true });
+piste.addEventListener('touchmove', () => { M.libre = true; }, { passive: true });
+piste.addEventListener('wheel', e => {
+  if (!piste.classList.contains('defile')) return;
+  M.libre = true;
+  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); piste.scrollLeft += e.deltaY; }
+}, { passive: false });
 $('#m-ecouter').onclick = e => {
   e.currentTarget.blur();
-  if (M.ici >= 0 || M.prepare) { taire(); return majMontage(); }
-  const p = E.enCours, c = M.choix;
-  if (c) entendre(...c); else entendre(0, p.reprise);
+  const n = E.enCours.son.length, c = M.choix, q = quoi();
+  if (M.ici >= 0 || M.prepare) {
+    const t = M.ici >= 0 && M.fin === n && morceaux(E.enCours).filter(m => !m.blanc && m.s0 <= M.ici).at(-1);
+    if (t) return choisir([t.s0, t.s1], true);             // il s'arrête sur une phrase : c'est celle qu'il veut refaire
+    taire(); return majMontage();
+  }
+  if (!c) entendre(0, n);
+  else if (q === 'morceau') entendre(...c);
+  else entendre(Math.max(0, c[0] - (M.refait || /blanc|ajout/.test(q) ? 72000 : 0)), /blanc|ajout/.test(q) ? Math.min(n, c[1] + 72000) : n);      // à partir de là, avec un peu d'élan pour juger le raccord
 };
-$('#m-reculer').onclick = e => { e.currentTarget.blur(); reculer(); };
 $('#m-couper').onclick = e => { e.currentTarget.blur(); couper(); };
-$('#m-redire').onclick = e => { e.currentTarget.blur(); redire(); };
+$('#m-bout').onclick = e => { e.currentTarget.blur(); redire(true); };
 $('#m-defaire').onclick = e => { e.currentTarget.blur(); defaire(); };
 $('#b-finir').onclick = e => { e.currentTarget.blur(); arreter(); };
 /* Les touches pendant la pause */
@@ -1157,10 +1388,10 @@ function touchePause(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return false;
   switch (e.key) {
     case 'Enter': arreter(); return true;
-    case 'ArrowLeft': reculer(); return true;
-    case 'ArrowRight': reculer(1); return true;
+    case 'ArrowLeft': voisine(-1); return true;
+    case 'ArrowRight': voisine(1); return true;
     case 'Backspace': case 'Delete': couper(); return true;
-    case 'Escape': if (M.choix) { M.choix = null; majMontage(); } else taire(); return true;
+    case 'Escape': choisir(null); return true;
   }
   return false;
 }
@@ -1193,8 +1424,8 @@ function vue(p) {
 <canvas class="onde"></canvas><i class="sceau"><svg><use href="#i-ok"/></svg></i></div>
 <div class="actes"><div><button type="button" class="garder relief"><svg><use href="#i-ok"/></svg><span>Garder</span></button><p class="range"><span></span></p>
 <button type="button" class="envoyer outil"><svg><use href="#i-envoyer"/></svg>Envoyer</button>
-<button type="button" class="modifier outil"><svg><use href="#i-couper"/></svg>Modifier</button>
-<button type="button" class="refaire outil"><svg><use href="#i-refaire"/></svg>Refaire</button>
+<button type="button" class="reprendre outil" title="Refaire une phrase, couper, ou continuer"><svg><use href="#i-micro"/></svg>Reprendre</button>
+<button type="button" class="refaire outil" title="Tout refaire depuis le début"><svg><use href="#i-refaire"/></svg>Refaire</button>
 <button type="button" class="jeter outil" aria-label="Supprimer"><svg><use href="#i-jeter"/></svg></button></div></div>`;
   const q = s => v.querySelector(s), id = p.id, moi = () => laPrise(id), champ = q('input');
   q('.corps').onclick = e => { if (E.ouverte !== id) { e.preventDefault(); ouvrirPrise(id); } };
@@ -1206,7 +1437,7 @@ function vue(p) {
   champ.onchange = () => renommer(moi(), champ.value);
   q('.garder').onclick = e => { garder(moi()); e.currentTarget.blur(); };
   q('.envoyer').onclick = () => envoyer(moi());
-  q('.modifier').onclick = e => { e.currentTarget.blur(); modifier(moi()); };
+  q('.reprendre').onclick = e => { e.currentTarget.blur(); reprendre(moi()); };
   q('.refaire').onclick = e => { e.currentTarget.blur(); demarrer(id); };
   q('.jeter').onclick = e => { e.currentTarget.blur(); jeter(moi()); };
   vues.set(p.id, v);
@@ -1752,7 +1983,7 @@ const anneau = (() => {
     x.globalAlpha = 1;
   }
   return { mesurer, dessiner, battre(t, dt) {
-    const lit = (E.mode === 'enregistre' || E.mode === 'pause') && P.fin > P.debut, but = lit ? borne((P.u - P.debut) / (P.fin - P.debut), 0, 1) : 1;
+    const lit = (E.mode === 'enregistre' || E.mode === 'pause') && P.fin > P.debut, [de, a] = P.stop ? [P.depart, P.stop] : [P.debut, P.fin], but = lit ? borne((P.u - de) / (a - de || 1), 0, 1) : 1;
     vu = calme.matches || Math.abs(but - vu) < 0.0015 ? but : vu + (but - vu) * (1 - Math.exp(-dt / (lit ? 0.12 : 0.2)));
     if (E.mode === 'traite') angle += dt * 7.5; else angle = 0;
     dessiner();
@@ -1769,13 +2000,13 @@ function battement(t) {
   let encore = defiler(dt);
   encore = grille.battre(t, dt) || encore;
   encore = anneau.battre(t, dt) || encore;
-  if (E.mode === 'enregistre') { afficherTemps(); encore = true; }
+  if (E.mode === 'enregistre') { afficherTemps(); if (E.enCours?.suite) dessinerMontage(); encore = true; }
   if (E.mode === 'pause') encore = battreMontage() || encore;
   if (joue && !lecteur.paused) { const p = laPrise(joue); if (p) onde(p); encore = true; }
   if (encore) requestAnimationFrame(battement); else tourne = false;
 }
 let attenteTaille;
-new ResizeObserver(() => { cancelAnimationFrame(attenteTaille); attenteTaille = requestAnimationFrame(() => { mesurer(); grille.mesurer(); dessinerMolette(); prisesDuTexte().forEach(onde); if (E.mode === 'enregistre' || E.mode === 'pause') poser(hauteur(P.u)); dessinerMontage(); }); }).observe($('#lecture'));
+new ResizeObserver(() => { cancelAnimationFrame(attenteTaille); attenteTaille = requestAnimationFrame(() => { mesurer(); grille.mesurer(); dessinerMolette(); prisesDuTexte().forEach(onde); if (E.mode === 'enregistre') poser(hauteur(P.u)); else if (E.mode === 'pause') { mode('pause'); viserTexte(); majMontage(); } dessinerMontage(); }); }).observe($('#lecture'));
 
 /* Un lien peut arriver avec un texte dedans : page#texte=nom%0Atexte (rien ne part sur internet) */
 function recevoirLien(h) {
@@ -1818,7 +2049,7 @@ if (fil) fil.onmessage = async ({ data: d }) => {
     const [logo, dossier] = await Promise.all([base.lire('reglages', 'logo'), base.lire('reglages', 'dossier')]);
     montrerLogo(logo || null); E.dossier = dossier && !cache(dossier) ? dossier : null;
   } catch (e) { console.error(e); montrerLogo(null); annoncer('Ton navigateur empêche la sauvegarde. Tes prises seront perdues à la fermeture.', { duree: 9000 }); }
-  for (const t of E.textes) if (/^Appuie sur le (bouton rouge|gros bouton bleu) et lis[^]*Appuie encore quand tu as fini\. Ta prise arrive/.test(t.corps)) { t.corps = EXEMPLE; garderEnMemoire('textes', t); }   // l'exemple d'avant la pause
+  for (const t of E.textes) if (/^Appuie sur le (bouton rouge|gros bouton bleu) et lis[^]*Appuie encore (quand tu as fini\. Ta prise arrive|pour faire une pause, reculer ou couper)/.test(t.corps)) { t.corps = EXEMPLE; garderEnMemoire('textes', t); }   // l'exemple d'avant
   if (!E.textes.length) { const t = { id: uid(), titre: 'essai', base: 'essai', auto: false, corps: EXEMPLE, cree: Date.now(), maj: Date.now() }; E.textes.push(t); garderEnMemoire('textes', t); }
   if (!texte()) R.texte = [...E.textes].sort((a, b) => b.maj - a.maj)[0].id;
   montrerDossier();
@@ -1836,7 +2067,6 @@ if (fil) fil.onmessage = async ({ data: d }) => {
     const { source: src, texte: tx, bloc } = l.at(-1), bouts = [];
     for (let i = 0, j; i < l.length; i = j) { for (j = i; j < l.length && l[j].fs === l[i].fs;) j++; bouts.push(await a48(unir(l.slice(i, j).map(s => new Float32Array(s.son))), l[i].fs)); }
     const p = nouvelle({ source: src, son: unir(bouts) });
-    p.reprise = p.son.length;
     await eclaircir(p);
     const r = await atelier.travail({ quoi: 'prise', source: src, son: p.son.slice(), clair: p.clair.length === p.son.length ? p.clair.slice() : null });
     if (r.erreur) continue;

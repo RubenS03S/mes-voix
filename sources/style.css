@@ -69,7 +69,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) clamp(340px,28vw,412px);po
 #feuille p.faite span:last-child::after{content:"";position:absolute;width:.62em;height:.62em;margin:.36em 0 0 .3em;border-radius:50%;background:var(--vert) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12.6l4 4 8-8.8' fill='none' stroke='%23fff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/86% no-repeat;transition:opacity .3s}
 .nuit #feuille p.faite span:last-child::after{opacity:0}
 #feuille::after{content:"";display:block;height:var(--pied,50vh)}
-#repere{position:absolute;left:calc(var(--marge)*.36);top:calc(var(--ligne-y) + var(--taille)*.67);width:15px;height:20px;margin-top:-10px;background:var(--orange);clip-path:path("M2.6 1.2Q0 -.3 0 2.7V17.3Q0 20.3 2.6 18.8L13.6 11.6Q15.6 10 13.6 8.4Z")}
+#repere{position:absolute;transition:translate .3s var(--souple);left:calc(var(--marge)*.36);top:calc(var(--ligne-y) + var(--taille)*.67);width:15px;height:20px;margin-top:-10px;background:var(--orange);clip-path:path("M2.6 1.2Q0 -.3 0 2.7V17.3Q0 20.3 2.6 18.8L13.6 11.6Q15.6 10 13.6 8.4Z")}
 #saisie{position:absolute;inset:0;width:100%;height:100%;padding:var(--ligne-y) clamp(18px,5vw,70px) 40px var(--marge);border:0;border-radius:0;outline:0;background:none;resize:none;-webkit-user-select:text;user-select:text;caret-color:var(--orange)}
 #saisie::placeholder{color:var(--encre);opacity:.3}
 #b-coller{position:absolute;left:var(--marge);top:calc(var(--ligne-y) + var(--taille)*1.34 + 22px)}
@@ -131,9 +131,13 @@ h2{font-size:18px;font-weight:600;letter-spacing:-.01em}
 .actes button{margin:4px 0 11px;min-height:42px}
 .actes .outil{padding:0 9px;gap:6px;font-size:14px;color:var(--encre2)}
 .actes .outil svg{width:18px;height:18px}
+.actes .reprendre{margin-left:7px;padding:0 12px;border-radius:12px;background:#e3ebfd;color:#1f4bc4;font-weight:600}
+@media(hover:hover){.actes .reprendre:hover{background:#d3dffb}}
 #prises{container-type:inline-size}
-@container (max-width:400px){.modifier svg,.refaire svg{display:none}}
-.garder{flex:1;padding:0 12px}
+@container (max-width:400px){.reprendre svg,.refaire svg{display:none}}
+@container (max-width:330px){.garder svg{display:none}}
+@container (max-width:365px){.actes .outil{padding:0 7px}.actes .reprendre{margin-left:6px;padding:0 10px}}
+.garder{flex:1;padding:0 9px}
 .garder svg{width:19px;height:19px}
 .range{flex:1;min-width:0;display:flex;align-items:center;gap:7px;margin:4px 0 11px;padding-left:3px;min-height:42px;font-size:13.5px;line-height:1.3;color:#2f7420;font-weight:500}
 .range span{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
@@ -210,21 +214,46 @@ kbd{font:500 12.5px/1 "DM Sans",sans-serif;padding:5px 9px 6px;border-radius:7px
 [data-mode=enregistre] #cote-temps,[data-mode=ouvre] #cote-temps,[data-mode=pause] #cote-temps{display:block}
 [data-mode=ouvre] #b-finir{visibility:hidden}
 
-/* --- en pause : la prise en grand, avec le trait orange là où ça reprend --- */
+/* --- en pause : une case par phrase. Ce qui est choisi est orange, dans la bande comme dans le texte. --- */
 #montage{position:absolute;z-index:4;inset:auto 0 0;display:grid;gap:12px;padding:46px clamp(16px,3.4vw,54px) 16px;background:linear-gradient(transparent,var(--fond) 46px);animation:leve .3s var(--souple)}
 @keyframes leve{from{opacity:0;transform:translateY(20px)}}
 #m-aide{color:var(--encre2);font-size:15.5px;text-align:center}
-#m-piste{position:relative;height:96px;border-radius:18px;background:linear-gradient(#081129,#13244c);box-shadow:inset 0 2px 9px rgba(0,0,0,.55),0 1px 0 rgba(255,255,255,.11);cursor:text;touch-action:none}
-#m-piste.tire,#m-piste.tire canvas{cursor:ew-resize}
-#m-piste canvas{display:block;width:100%;height:100%}
-#m-reprise{position:absolute;left:-2px;top:-6px;bottom:-6px;width:4px;border-radius:2px;background:#ff8a35;box-shadow:0 0 14px rgba(255,138,53,.6);pointer-events:none;outline:0}
-#m-reprise::after{content:"";position:absolute;left:-9px;top:50%;width:22px;height:40px;margin-top:-20px;border-radius:11px;background:linear-gradient(90deg,transparent 7px,rgba(120,44,0,.55) 7px 8.5px,transparent 8.5px 13.5px,rgba(120,44,0,.55) 13.5px 15px,transparent 15px) center/22px 14px no-repeat,linear-gradient(#ffb566,#f0701a);box-shadow:inset 0 1px 1px rgba(255,255,255,.6),0 2px 6px rgba(0,0,0,.5)}
-#m-reprise:focus-visible::after{outline:2.5px solid #fff;outline-offset:2px}
+#m-piste{position:relative;height:112px;border-radius:18px;background:linear-gradient(#081129,#13244c);box-shadow:inset 0 2px 9px rgba(0,0,0,.55),0 1px 0 rgba(255,255,255,.11);overflow:auto hidden;overscroll-behavior:contain;scrollbar-width:none;touch-action:none;user-select:none;-webkit-user-select:none}
+#m-piste::-webkit-scrollbar{display:none}
+#m-piste.defile{touch-action:pan-x}
+#m-bande{position:relative;height:100%;min-width:100%}
+#m-bande canvas{position:sticky;z-index:1;left:0;display:block;height:100%;pointer-events:none}
+#m-phrases button,#m-suite{position:absolute;top:6px;bottom:6px;padding:0;border:0;border-radius:11px;background:rgba(255,255,255,.075);color:rgba(214,226,255,.74);font-size:12.5px;font-weight:500;line-height:1;transition:background .16s,box-shadow .16s}
+#m-phrases span{position:absolute;inset:7px 8px auto 9px;overflow:hidden;white-space:nowrap;text-overflow:clip;text-align:left;line-height:16px;mask-image:linear-gradient(90deg,#000 calc(100% - 12px),transparent)}
+@media(hover:hover){#m-phrases button:hover{background:rgba(255,255,255,.15)}}
+#m-phrases .blanc{background:repeating-linear-gradient(115deg,rgba(255,255,255,.07) 0 5px,transparent 5px 10px)}
+#m-phrases .choisie{background:rgba(255,138,53,.26)!important;color:#ffe0c8}
+#m-suite{right:10px;width:70px;display:grid;place-content:center;justify-items:center;gap:6px;background:none;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.2)}
+#m-suite svg{width:26px;height:26px}
+#m-suite.choisie{color:#fff;box-shadow:inset 0 0 0 2px #ff8a35;background:rgba(255,138,53,.17)}
+.bord{position:absolute;z-index:2;left:-22px;top:0;bottom:0;width:44px;cursor:ew-resize;touch-action:none}
+.bord::before{content:"";position:absolute;left:19.5px;top:3px;bottom:3px;width:5px;border-radius:3px;background:linear-gradient(transparent calc(50% - 8px),rgba(110,40,0,.75) 0 calc(50% + 8px),transparent 0) center/1.5px 100% no-repeat,#ff8a35;box-shadow:0 0 12px rgba(255,138,53,.55)}
+#m-tete{position:absolute;z-index:2;left:-1px;top:2px;bottom:2px;width:2px;border-radius:1px;background:#fff;pointer-events:none}
 #m-actes{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
 #m-actes .outil{min-height:46px;padding:0 18px 0 14px;border-radius:14px;background:rgba(255,255,255,.1);font-weight:600}
 #m-actes .outil:active{background:rgba(255,255,255,.22)}
-#m-actes .fort{background:linear-gradient(#ffa24d,#ec6a14);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 3px 8px rgba(0,0,0,.35)}
-@media(hover:hover){#m-actes .outil:hover{background:rgba(255,255,255,.17);color:#fff}#m-actes .fort:hover{background:linear-gradient(#ffb166,#f5771f)}}
+#m-actes .court{display:none}
+@media(hover:hover){#m-actes .outil:hover{background:rgba(255,255,255,.17);color:#fff}}
+/* pendant qu'il refait une phrase : sa place reste ouverte, le reste attend */
+[data-mode=pause] #rideau{-webkit-mask:linear-gradient(transparent 4px,#000 44px);mask:linear-gradient(transparent 4px,#000 44px)}
+#m-ecouter.attend svg{animation:bat .9s ease-in-out infinite}
+.redit #montage{pointer-events:none}
+.redit #m-actes,.redit #m-suite{visibility:hidden}
+.redit #m-phrases button:not(.choisie){opacity:.45}
+.redit #m-phrases .choisie{box-shadow:inset 0 0 0 2px #ff8a35}
+.redit #m-phrases .choisie span{opacity:0}
+#feuille.vise span{opacity:.3}
+#feuille.vise .vise{opacity:1;color:#ffb27d}
+#feuille.redit span{opacity:.13}
+#feuille.redit .vise{opacity:1;color:inherit}
+#feuille.redit .vise.lu{opacity:.36}
+.redit[data-mode=enregistre] #bouton i{width:34px;height:34px;border-radius:8px;background:#fff;box-shadow:0 2px 5px rgba(120,40,0,.5)}
+.redit[data-mode=enregistre] #bouton i::before,.redit[data-mode=enregistre] #bouton i::after{opacity:0}
 [data-mode=pause] #annonce{bottom:auto;top:max(18px,env(safe-area-inset-top))}
 [data-mode=pause] #feuille.choix p{cursor:pointer}
 .nuit #haut,.nuit #prises{opacity:0;pointer-events:none}
@@ -317,10 +346,13 @@ meter::-moz-meter-bar{background:var(--orange)}
   #b-annuler{min-height:38px;padding:0 10px}
   #montage{gap:9px;padding:40px 12px 10px}
   #m-aide{font-size:14px;line-height:1.35}
-  #m-piste{height:80px;border-radius:15px}
+  #m-piste{height:98px;border-radius:15px}
   #m-actes{gap:6px}
   #m-actes .long{display:none}
+  #m-actes .court{display:inline}
   #m-actes .outil{min-height:44px;padding:0 13px 0 10px;font-size:14.5px;gap:6px}
+  #m-actes #m-defaire,.choix #m-actes #m-ecouter{padding:0 11px}
+  .choix #m-ecouter span{display:none}
   #cote-vitesse #prevu{font-size:13px}
   #b-prises{position:relative;display:grid;justify-items:center;gap:3px;padding:10px 16px 9px;border:0;border-radius:16px;font-size:14px;font-weight:600;background:linear-gradient(#fff,#ecf0f8);box-shadow:inset 0 1px 0 #fff,0 0 0 1px rgba(15,29,58,.09),0 2px 4px rgba(15,29,58,.16),0 10px 16px -10px rgba(15,29,58,.5);transition:transform .12s}
   #b-prises:active{transform:translateY(1.5px)}
@@ -348,7 +380,9 @@ meter::-moz-meter-bar{background:var(--orange)}
   #cote-temps div{flex-direction:row;margin-top:4px}
   #montage{padding:18px 14px 6px;gap:6px}
   #m-aide{display:none}
-  #m-piste{height:58px}
+  #m-piste{height:60px}
+  #m-phrases span{display:none}
+  #m-suite{font-size:0;gap:0}
   #m-actes .outil{min-height:40px}
   #haut{padding-top:4px;padding-bottom:2px}
 }

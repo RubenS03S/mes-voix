@@ -38,7 +38,7 @@
 <symbol id="i-installer" viewBox="0 0 24 24"><rect x="3" y="4.6" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M8.5 20h7M12 7.4v5.6M9.5 10.7l2.5 2.5 2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-tel" viewBox="0 0 24 24"><rect x="6.3" y="3" width="11.4" height="18" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M12 8v6M9.4 11.6L12 14.2l2.6-2.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-couper" viewBox="0 0 24 24"><circle cx="6.6" cy="17.4" r="2.7" fill="none" stroke="currentColor" stroke-width="1.9"/><circle cx="17.4" cy="17.4" r="2.7" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M8.2 15.2L16.4 4M15.8 15.2L7.6 4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
-<symbol id="i-reculer" viewBox="0 0 24 24"><path d="M11.4 6.2L5.6 12l5.8 5.8M18.6 6.2L12.8 12l5.8 5.8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-defaire" viewBox="0 0 24 24"><path d="M8.6 4.8L4.2 9.2l4.4 4.4M4.6 9.2h9.2a5.2 5.2 0 0 1 0 10.4H9.4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-pile" viewBox="0 0 24 24"><path d="M4 7.5h16M4 12h16M4 16.5h10" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/></symbol>
 </defs></svg>
 
@@ -82,13 +82,16 @@
   </aside>
   <section id="montage" aria-label="Ta prise en pause" hidden>
     <p id="m-aide" aria-live="polite"></p>
-    <div id="m-piste"><canvas></canvas><b id="m-reprise" role="slider" tabindex="0" aria-label="Endroit où tu reprends" aria-valuemin="0"></b></div>
+    <div id="m-piste"><div id="m-bande"><canvas></canvas>
+      <div id="m-phrases" role="group" aria-label="Tes phrases"></div>
+      <button id="m-suite" type="button" tabindex="-1" aria-label="Continuer à la suite"><svg><use href="#i-plus"/></svg>Suite</button>
+      <b id="m-g" class="bord" hidden></b><b id="m-d" class="bord" hidden></b><i id="m-tete" hidden></i>
+    </div></div>
     <div id="m-actes">
       <button id="m-ecouter" type="button" class="outil"><svg><use href="#i-lire"/></svg><span>Écouter</span></button>
-      <button id="m-reculer" type="button" class="outil"><svg><use href="#i-reculer"/></svg><span>Reculer<span class="long"> d’une phrase</span></span></button>
-      <button id="m-couper" type="button" class="outil fort" hidden><svg><use href="#i-couper"/></svg>Couper</button>
-      <button id="m-redire" type="button" class="outil" hidden><svg><use href="#i-micro"/></svg>Redire</button>
-      <button id="m-defaire" type="button" class="outil" hidden><svg><use href="#i-refaire"/></svg>Défaire</button>
+      <button id="m-couper" type="button" class="outil" hidden><svg><use href="#i-couper"/></svg>Couper</button>
+      <button id="m-bout" type="button" class="outil" hidden><svg><use href="#i-refaire"/></svg><span class="long">Refaire d’ici à la fin</span><span class="court">D’ici à la fin</span></button>
+      <button id="m-defaire" type="button" class="outil" title="Défaire" aria-label="Défaire" hidden><svg><use href="#i-defaire"/></svg><span class="long">Défaire</span></button>
     </div>
   </section>
 </main>
